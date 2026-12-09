@@ -1,9 +1,9 @@
 // Service worker: avvio istantaneo e funzionamento offline della sola interfaccia.
 // Strategia "stale-while-revalidate": risponde subito dalla cache e intanto scarica
 // la versione nuova, che si vede dall'apertura successiva (l'app mostra "Aggiorna").
-// I dati di Google Calendar non passano mai di qui.
+// I dati di Google Calendar e di Gmail non passano mai di qui.
 // Aumentare CACHE a ogni rilascio: così il service worker nuovo si installa e avvisa la pagina.
-const CACHE = 'agenda-v6';
+const CACHE = 'agenda-v7';
 const SHELL = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

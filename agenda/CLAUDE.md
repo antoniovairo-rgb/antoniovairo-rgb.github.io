@@ -12,11 +12,12 @@ Interfaccia semplicissima e veloce: inserimento rapido scritto o vocale in itali
 | File | Ruolo |
 |---|---|
 | `index.html` | Struttura, stile (variabili CSS chiaro/scuro) e icone SVG (`<symbol id="i-…">`, usate con `icon('nome')`). Carica `config.js` e `app.js` con `defer`. |
-| `app.js` | Tutta la logica. In alto le funzioni pure (`parsePhrase`, `buildEvent`, `buildIcs`), esportate per Node; sotto, dentro `if (typeof document !== 'undefined')`, la parte browser: accesso, Calendar API, lista, dettaglio evento, scheda, impostazioni, voce, coda offline, installazione, registrazione di `sw.js`. La libreria Google (GIS) si carica da `app.js` solo quando serve. |
+| `app.js` | Tutta la logica. In alto le funzioni pure (`parsePhrase`, `buildEvent`, `buildIcs`, `parseEmail`), esportate per Node; sotto, dentro `if (typeof document !== 'undefined')`, la parte browser: accesso, Calendar API, lista, dettaglio evento, scheda, "Da email", impostazioni, voce, coda offline, installazione, registrazione di `sw.js`. La libreria Google (GIS) si carica da `app.js` solo quando serve. |
 | `config.js` | `clientId` OAuth (non è un segreto). Se vuoto, l'app lo chiede e lo salva nel `localStorage`. |
 | `sw.js` | Service worker "stale-while-revalidate": apre subito dalla cache e aggiorna in background, solo per i file di `/agenda/`. Le API Google non passano mai dalla cache. **Aumentare `CACHE` (`agenda-vN`) a ogni rilascio**: la pagina mostra "Nuova versione pronta · Aggiorna". |
 | `manifest.webmanifest` | Installazione e scorciatoie `?new=1` (scheda vuota) e `?voice=1` (dettatura). |
 | `tests/parse.test.js` | Test del parser e della costruzione degli eventi. |
+| `tests/email.test.js` | Test della lettura delle email di conferma (esempi inventati). |
 | `STATO.md` | Cosa è fatto e cosa manca. |
 
 ## Convenzioni (non cambiarle senza OK)
@@ -27,14 +28,15 @@ Interfaccia semplicissima e veloce: inserimento rapido scritto o vocale in itali
 - Ricorrenza: `RRULE:FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`.
 - Invito: con invitati `sendUpdates=all`, altrimenti `none`. "con mia moglie" o "con <nome impostato>" attiva l'invito.
 - Tocco su un evento = scheda Dettagli (Apri in Google Calendar, Duplica, Elimina). Eliminazione sempre a doppio tocco; per gli eventi ricorrenti si sceglie "Solo questa" o "Tutta la serie". `sendUpdates=all`.
-- Chiavi `localStorage`: `ag.settings`, `ag.token`, `ag.queue`, `ag.tpl`, `ag.cache`, `ag.instHide`.
+- **Da email**: busta in alto → elenco delle conferme recenti (Gmail, sola lettura) → tocco = scheda precompilata con titolo, data, ora, luogo e nota "Da email: …". Le email si leggono al momento e non si salvano (né `localStorage` né cache).
+- Chiavi `localStorage`: `ag.settings`, `ag.token`, `ag.gtoken`, `ag.gmailOk`, `ag.queue`, `ag.tpl`, `ag.cache`, `ag.instHide`.
 - Accessibilità: pulsanti con `aria-pressed` per le scelte, pannello con fuoco gestito ed Esc, `inert` sul resto. Controllo con axe-core: zero violazioni WCAG 2 AA in chiaro e scuro (9/12/2026).
 
 ## Regole
 - **Niente dati personali nel codice, nei test o nei commit**: il repo è pubblico. Nome ed email della persona da invitare e l'ID client si impostano dall'app (⚙︎). Nei test usare nomi ed email di esempio (`example.com`).
 - **Non toccare `.well-known/assetlinks.json`** (serve alle app Android dei giochi).
 - Lavorare sul ramo `agenda`. **Unire in `main` solo dopo l'OK esplicito di Antonio**, dopo che ha provato l'app.
-- Scope OAuth unico: `https://www.googleapis.com/auth/calendar.events`. Non chiedere altri permessi.
+- Scope OAuth: `https://www.googleapis.com/auth/calendar.events` (all'accesso) e `https://www.googleapis.com/auth/gmail.readonly` (solo al primo tocco su "Da email", decisione di Antonio del 9/12/2026). Non chiedere altri permessi. Per Gmail serve la Gmail API abilitata nel progetto Google Cloud.
 - Niente librerie esterne o build: file statici serviti da GitHub Pages.
 
 ## Come provare

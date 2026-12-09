@@ -9,6 +9,9 @@
 const TZ = 'Europe/Rome';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+// Lettura email: permesso facoltativo, chiesto solo quando si tocca "Da email".
+const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const HI_PREFIX = '[ALTA]';
 const HI_COLOR = '11';
 const MAX_REM = 5;
@@ -207,8 +210,99 @@ function describe(o, opts = {}) {
   return parts.join(' · ');
 }
 
+
+/* ================= Email di conferma → appuntamento (pura) ================= */
+const HTML_ENT = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', egrave: 'è', eacute: 'é', agrave: 'à',
+  ograve: 'ò', ugrave: 'ù', igrave: 'ì', Egrave: 'È', deg: '°', ordm: 'º', euro: '€', laquo: '«', raquo: '»', ndash: '–', mdash: '—'};
+/** Testo leggibile da corpo email (anche HTML): via tag, entità, link e tabelle. */
+function cleanText(t) {
+  return String(t || '')
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d|table)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&(#\d+|[a-z]+);/gi, (m, e) => e[0] === '#' ? String.fromCharCode(+e.slice(1)) : (HTML_ENT[e] ?? m))
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[|*# \t]+/g, ' ')
+    .replace(/ +/g, ' ')
+    .replace(/ *\n[\s]*/g, '\n')
+    .trim();
+}
+const WD_SHORT = 'lun|mar|mer|gio|ven|sab|dom';
+/** Tutte le date trovate nel testo, in ordine di posizione. */
+function findDates(t, now) {
+  const out = [];
+  const push = (i, len, y, mo, d) => {
+    const dt = new Date(y, mo, d);
+    if (mo < 0 || mo > 11 || dt.getMonth() !== mo || y < 2000 || y > 2100) return;
+    out.push({i, end: i + len, date: isoD(dt)});
+  };
+  let m;
+  const reIso = /(?<!\d)(20\d{2})-(\d{2})-(\d{2})(?!\d)/g;
+  while ((m = reIso.exec(t))) push(m.index, m[0].length, +m[1], +m[2] - 1, +m[3]);
+  const reNum = /(?<![\d./-])(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?!\d)/g;
+  while ((m = reNum.exec(t))) { let y = +m[3]; if (m[3].length === 2) y += 2000; push(m.index, m[0].length, y, +m[2] - 1, +m[1]); }
+  const reTxt = new RegExp(B1 + '(?:(?:' + WDRE + '|' + WD_SHORT + ')\\.?,?\\s+)?(\\d{1,2})\\s+(' + MO.join('|') + ')(?:\\s+(\\d{4}))?' + B2, 'gi');
+  while ((m = reTxt.exec(t))) {
+    const mo = MO.indexOf(m[2].toLowerCase()), d = +m[1];
+    let y = m[3] ? +m[3] : now.getFullYear();
+    if (!m[3] && new Date(y, mo, d) < day0(now)) y++;
+    push(m.index, m[0].length, y, mo, d);
+  }
+  return out.sort((a, b) => a.i - b.i);
+}
+// Ora "10:30" o "10.30", con eventuale fine "- 13:00"; esclude pezzi di date come 15.12.2026.
+const TIME_RE = /(?<![\d.:/])([01]?\d|2[0-3])[:.]([0-5]\d)(?![.:/]?\d)(?:\s*(?:-|–|alle|a)\s*([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d))?/;
+function timeIn(seg) {
+  const m = TIME_RE.exec(seg); if (!m) return null;
+  let dur = 60;
+  if (m[3]) { const d = (+m[3] * 60 + +m[4]) - (+m[1] * 60 + +m[2]); if (d > 0) dur = d; }
+  return {time: pad(+m[1]) + ':' + m[2], dur};
+}
+function senderName(from) {
+  const s = String(from || '');
+  const m = s.match(/^\s*"?([^"<]+?)"?\s*</);
+  return (m ? m[1] : s.replace(/@.*/, '')).trim();
+}
+const GENERIC = new RegExp(B1 + '(?:riepilogo|notifica|accettazione|conferma(?:t[oa])?|confirmation|appointment|booking|reservation|appuntament[oi]|prenotazion[ei]|programmat[oa]|con successo|in attesa di|il tuo|la tua|è stat[oa]|ricevut[oa]|tuo|tua|di|del|della|per|il|la|al|ecco)' + B2, 'gi');
+/** Titolo breve dall'oggetto; se resta solo testo generico usa il mittente. */
+function titleFrom(subj, sender) {
+  let s = String(subj || '')
+    .replace(/^\s*(?:(?:re|r|fwd|fw|i|inoltro)\s*:\s*)+/i, '')
+    .replace(/\s+[-–]\s+(?:cliente|ordine|order|pratica)\b.*$/i, '')
+    .replace(/\b(?:n[°º.]|nr\.?|numero)\s*/gi, ' ')
+    .replace(/\b(?=(?:[A-Z-]*\d){4})[A-Z0-9-]{6,}(?:,[A-Z0-9-]+)*\b/gi, ' ');
+  const core = s.replace(GENERIC, ' ').replace(/[!:,;]|\s[-–](?=\s)/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = core.length >= 3 ? core : (sender || s.trim() || 'Appuntamento');
+  return (t[0].toUpperCase() + t.slice(1)).slice(0, 60);
+}
+/**
+ * Da un'email ({subject, from, text}) a una bozza di appuntamento.
+ * Sceglie la prima data da oggi in poi (altrimenti la prima trovata) e l'ora vicina a quella data.
+ */
+function parseEmail(mail, opts = {}) {
+  const now = opts.now ? new Date(opts.now) : new Date();
+  const subj = String(mail.subject || '').trim();
+  const all = cleanText(subj) + '\n' + cleanText(mail.text || '');
+  const today = isoD(now);
+  const dates = findDates(all, now);
+  const pick = dates.find(d => d.date >= today) || dates[0] || null;
+  let time = '', dur = 60;
+  if (pick) {
+    const r = timeIn(all.slice(pick.end, pick.end + 140)) || timeIn(all.slice(Math.max(0, pick.i - 80), pick.i));
+    if (r) { time = r.time; dur = r.dur; }
+  }
+  let place = '';
+  const pm = all.match(/(?:presso(?:\s+il\s+negozio\s+di)?|indirizzo|luogo|sede)\s*:?\s*([^\n]{3,120})/i);
+  if (pm) {
+    place = pm[1].split(/\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ' ]{1,25}:\s/)[0].split(/\.\s|\s{2,}|\s+(?:alle|ore|dalle|il giorno|il|entro)\s+\d/i)[0].replace(/[\s,.;:]+$/, '').trim().slice(0, 70);
+  }
+  const sender = senderName(mail.from);
+  return {title: titleFrom(subj, sender), date: pick ? pick.date : '', time, dur, place,
+    found: !!pick, past: !!pick && pick.date < today, notes: 'Da email: ' + subj.replace(/^\s*(?:(?:re|r|fwd|fw|i|inoltro)\s*:\s*)+/i, '') + (sender ? ' (' + sender + ')' : '')};
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {parsePhrase, buildEvent, buildIcs, isHigh, describe, DEF_REM, HI_PREFIX, HI_COLOR};
+  module.exports = {parsePhrase, buildEvent, buildIcs, isHigh, describe, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
 }
 
 /* ================= Da qui in giù: solo browser ================= */
@@ -254,6 +348,7 @@ const inviteName = () => settings.spouseName || (settings.spouseEmail ? settings
 // La libreria di Google si scarica solo quando serve: subito se manca l'accesso,
 // altrimenti a pagina ferma, così l'avvio resta veloce.
 let token = LS.get('ag.token', null), tokenClient = null, pendingAfterLogin = null, gisP = null;
+let gtoken = LS.get('ag.gtoken', null), mailClient = null, pendingMail = null;
 const hasToken = () => !!(token && token.t && token.exp > Date.now() + 60000);
 function loadGis() {
   if (gisP) return gisP;
@@ -280,10 +375,23 @@ function initGis() {
       if (queue.length) retryQueue(true);
       const next = pendingAfterLogin; pendingAfterLogin = null; if (next) next();
     },
-    error_callback: err => { toast(err && err.type === 'popup_closed' ? 'Accesso annullato' : 'Il popup di Google non si è aperto: riprova'); }
+    error_callback: popupErr
+  });
+  mailClient = o2.initTokenClient({
+    client_id: clientId(),
+    scope: GMAIL_SCOPE,
+    callback: resp => {
+      if (!resp || resp.error || !resp.access_token) { toast('Permesso non concesso' + (resp && resp.error ? ' (' + resp.error + ')' : '')); return; }
+      if (o2.hasGrantedAllScopes && !o2.hasGrantedAllScopes(resp, GMAIL_SCOPE)) { toast('Lettura email non concessa: riprova e lascia la spunta sulla posta', 4500); return; }
+      gtoken = {t: resp.access_token, exp: Date.now() + (+resp.expires_in || 3600) * 1000};
+      LS.set('ag.gtoken', gtoken); LS.set('ag.gmailOk', true);
+      const next = pendingMail; pendingMail = null; if (next) next();
+    },
+    error_callback: popupErr
   });
   return true;
 }
+function popupErr(err) { toast(err && err.type === 'popup_closed' ? 'Accesso annullato' : 'Il popup di Google non si è aperto: riprova'); }
 function prepareGis() { if (clientId()) loadGis().then(initGis).catch(() => {}); }
 // Va chiamata direttamente da un tocco, altrimenti il browser blocca il popup.
 function login(after) {
@@ -296,7 +404,11 @@ function logout() {
   if (token && token.t && window.google && google.accounts && google.accounts.oauth2) {
     try { google.accounts.oauth2.revoke(token.t, () => {}); } catch (e) {}
   }
+  if (gtoken && gtoken.t && window.google && google.accounts && google.accounts.oauth2) {
+    try { google.accounts.oauth2.revoke(gtoken.t, () => {}); } catch (e) {}
+  }
   token = null; LS.del('ag.token'); events = []; lastSync = null; LS.del('ag.cache');
+  gtoken = null; LS.del('ag.gtoken'); LS.del('ag.gmailOk'); mailCache = null;
   render(); toast('Disconnesso');
 }
 
@@ -382,7 +494,8 @@ function renderConnect() {
     h('div', {cls: 'acts'}, h('button', {cls: 'btn pri', onclick: () => login()}, 'Accedi con Google'))));
 }
 function render() {
-  $('today').textContent = new Date().toLocaleDateString('it-IT', {weekday: 'long', day: 'numeric', month: 'long'});
+  const tdl = {weekday: 'long', day: 'numeric', month: 'long'};
+  $('today').textContent = new Date().toLocaleDateString('it-IT', innerWidth < 400 ? Object.assign(tdl, {weekday: 'short'}) : tdl);
   renderConnect();
   const c = counts(), has = lastSync != null;
   const seg = (k, n, l, cls) => h('button', {cls: cls || null, 'aria-pressed': String(filter === k), onclick: () => { filter = k; render(); }},
@@ -563,7 +676,7 @@ const blank = () => ({title: '', date: isoD(new Date()), time: '', dur: 60, plac
 function openSheet(d) {
   cur = Object.assign(blank(), d);
   if (!cur.rem) cur.rem = DEF_REM.slice();
-  cur._more = !!(cur.repeat || cur.place || cur.notes);
+  cur._more = !!(cur.repeat || cur.place || (cur.notes && !cur._mail));
   renderNew();
 }
 function updSum() {
@@ -616,7 +729,12 @@ function renderNew() {
       h('label', {cls: 'lbl', for: 'fOther'}, 'Altro invitato'), ot));
   more.ontoggle = () => { c._more = more.open; };
   const saveBtn = h('button', {cls: 'btn pri', id: 'saveBtn', onclick: () => save(saveBtn)}, icon('check'), 'Salva');
+  const ml = c._mail, mlWarn = ml && (ml.past || !ml.found);
   const body = [
+    ml ? h('div', {cls: 'banner' + (mlWarn ? '' : ' upd')}, icon(mlWarn ? 'warn' : 'mail'), h('span', {},
+      !ml.found ? 'Nell\'email non ho trovato la data: sceglila tu.'
+        : ml.past ? 'La data dell\'email è già passata: controllala.'
+        : 'Dati presi dall\'email: controllali prima di salvare.')) : null,
     h('div', {cls: 'sum', 'aria-live': 'polite'}, h('div', {cls: 's1'}), h('div', {cls: 's2'})),
     h('label', {cls: 'lbl', for: 'fTitle'}, 'Cosa'), h('div', {cls: 'inrow'}, ti, mic2),
     h('span', {cls: 'lbl'}, 'Quando'),
@@ -633,7 +751,7 @@ function renderNew() {
       })),
     more];
   const isNew = !sheetOpen || !$('saveBtn');
-  if (isNew) shell('Nuovo appuntamento', body, [h('button', {cls: 'btn sec', onclick: () => show(false)}, 'Annulla'), saveBtn]);
+  if (isNew) shell('Nuovo appuntamento', body, [h('button', {cls: 'btn sec', onclick: () => ml ? mailSheet() : show(false)}, ml ? 'Indietro' : 'Annulla'), saveBtn]);
   else {
     $('shBody').replaceChildren(...body.filter(Boolean));
     $('saveBtn').replaceWith(saveBtn);
@@ -653,7 +771,7 @@ async function save(btn) {
   if (!btn || btn.disabled) return;
   const ev = buildEvent(cur, settings);
   if (ev.error) { toast(ev.error); return; }
-  remember(cur);
+  if (!cur._mail) remember(cur);
   const done = msg => { show(false); clearQuick(); toast(msg, 3800); render(); };
   if (!hasToken() || !navigator.onLine) {
     enqueue(ev);
@@ -671,6 +789,126 @@ async function save(btn) {
   }
 }
 
+/* ---------- Da email (Gmail in sola lettura) ---------- */
+// Le email si leggono sul telefono, al momento, e non si salvano: in memoria resta solo l'ultimo elenco.
+const hasMail = () => !!(gtoken && gtoken.t && gtoken.exp > Date.now() + 60000);
+const MAIL_Q = 'newer_than:60d -in:sent -in:chats -category:promotions -category:social (appuntamento OR appuntamenti OR prenotazione OR prenotato OR prenotata OR visita OR consegna OR ritiro OR sopralluogo OR booking OR reservation OR appointment)';
+let mailQ = '', mailCache = null, mailSeq = 0;
+// Va chiamata direttamente da un tocco, come login().
+function mailLogin(after) {
+  if (!clientId()) { openSettings(); toast('Prima inserisci l\'ID client OAuth'); return; }
+  if (!initGis()) { prepareGis(); toast('Collegamento a Google in corso: riprova tra un secondo'); return; }
+  pendingMail = after || null;
+  mailClient.requestAccessToken({prompt: ''});
+}
+async function gmail(path) {
+  if (!hasMail()) { const e = new Error('auth'); e.auth = true; throw e; }
+  const r = await fetch(GMAIL_API + path, {headers: {Authorization: 'Bearer ' + gtoken.t}});
+  if (r.ok) return r.json();
+  let j = null; try { j = (await r.json()).error; } catch (e) {}
+  const msg = (j && j.message) || ('HTTP ' + r.status), why = msg + ' ' + JSON.stringify((j && (j.details || j.errors)) || '');
+  if (r.status === 401 || (r.status === 403 && /insufficient|SCOPE_INSUFFICIENT/i.test(why))) {
+    gtoken = null; LS.del('ag.gtoken'); const e = new Error('auth'); e.auth = true; throw e;
+  }
+  const e = new Error(msg); e.status = r.status;
+  if (r.status === 403 && /accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(why)) e.off = true;
+  throw e;
+}
+function openMail() {
+  if (hasMail()) return mailSheet();
+  if (LS.get('ag.gmailOk', false)) return mailLogin(mailSheet);
+  shell('Dalle email', [
+    h('p', {cls: 'lead'}, 'Crea un appuntamento da un\'email di conferma: negozi, visite, consegne, ristoranti.'),
+    h('div', {cls: 'info'}, h('b', {}, 'Permesso: '), 'serve la lettura della posta (solo lettura, niente invii o modifiche). Le email si leggono qui sul telefono: l\'app non le salva e non le manda a nessuno.'),
+    h('div', {cls: 'info'}, 'Google può avvisarti che l\'app non è verificata: succede perché è un\'app tua in prova. Il permesso dura circa un\'ora, poi basta un tocco per rinnovarlo.')
+  ], [h('button', {cls: 'btn sec', onclick: () => show(false)}, 'Annulla'),
+      h('button', {cls: 'btn pri', onclick: () => mailLogin(mailSheet)}, icon('mail'), 'Consenti')]);
+}
+function mailSheet() {
+  const q = h('input', {cls: 'in', id: 'mQ', type: 'search', value: mailQ, placeholder: 'Cerca: negozio, medico, officina…', enterkeyhint: 'search', autocomplete: 'off'});
+  const form = h('form', {cls: 'inrow', role: 'search'},
+    h('label', {cls: 'sr', for: 'mQ'}, 'Cerca nelle email'), q,
+    h('button', {cls: 'sq', type: 'submit', 'aria-label': 'Cerca'}, icon('search')));
+  form.onsubmit = ev => { ev.preventDefault(); q.blur(); mailQ = q.value.trim(); fetchMail(true); };
+  shell('Dalle email', [form, h('div', {cls: 'small', id: 'mHint'}), h('div', {id: 'mList', 'aria-live': 'polite'})],
+    [h('button', {cls: 'btn sec', style: 'flex:1', onclick: () => show(false)}, 'Chiudi')]);
+  fetchMail(false);
+}
+async function fetchMail(force) {
+  const box = $('mList'); if (!box) return;
+  const my = ++mailSeq;
+  $('mHint').textContent = mailQ ? 'Email dell\'ultimo anno con «' + mailQ + '». Tocca quella giusta.' : 'Conferme degli ultimi 60 giorni. Tocca quella giusta.';
+  if (!force && mailCache && mailCache.q === mailQ && Date.now() - mailCache.t < 300000) { box.replaceChildren(...mailRows(mailCache.list)); return; }
+  box.setAttribute('aria-busy', 'true');
+  box.replaceChildren(h('div', {cls: 'skel'}), h('div', {cls: 'skel'}), h('div', {cls: 'skel'}));
+  try {
+    const q = mailQ ? 'newer_than:1y -in:sent -in:chats ' + mailQ : MAIL_Q;
+    const r = await gmail('/messages?maxResults=15&fields=messages(id)&q=' + encodeURIComponent(q));
+    const metas = await Promise.all((r.messages || []).map(m => gmail('/messages/' + m.id +
+      '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&fields=id,snippet,internalDate,payload/headers').catch(() => null)));
+    if (my !== mailSeq || !document.contains(box)) return;
+    mailCache = {q: mailQ, t: Date.now(), list: metas.filter(Boolean)};
+    box.replaceChildren(...mailRows(mailCache.list));
+  } catch (err) {
+    if (my === mailSeq && document.contains(box)) box.replaceChildren(mailErr(err));
+  } finally { box.setAttribute('aria-busy', 'false'); }
+}
+function mailRows(list) {
+  if (!list.length) return [h('div', {cls: 'empty'}, h('b', {}, 'Nessuna email trovata'), mailQ ? 'Prova con un\'altra parola.' : 'Cerca il nome del negozio o dello studio.')];
+  return list.map(m => {
+    const hd = n => ((((m.payload || {}).headers) || []).find(x => x.name.toLowerCase() === n) || {}).value || '';
+    const subject = hd('subject') || '(senza oggetto)', from = hd('from');
+    const p = parseEmail({subject, from, text: m.snippet || ''});
+    const got = new Date(+m.internalDate || Date.now());
+    const b = h('button', {cls: 'mrow', type: 'button'},
+      h('span', {cls: 'mt'}, h('b', {}, senderName(from) || 'Mittente'), h('small', {}, got.toLocaleDateString('it-IT', {day: 'numeric', month: 'short'}))),
+      h('span', {cls: 'ms'}, subject),
+      p.found && !p.past ? h('span', {cls: 'mh'}, icon('clock', true), describe(p)) : null,
+      h('span', {cls: 'mn'}, cleanText(m.snippet || '')));
+    b.onclick = () => pickMail(m.id, subject, from, b);
+    return b;
+  });
+}
+function mailErr(err) {
+  const msg = err.auth ? 'Il permesso per leggere le email è scaduto o non è stato dato.'
+    : err.off ? 'La Gmail API non è attiva nel progetto Google Cloud. Attivala (API e servizi → Libreria → Gmail API → Abilita), aspetta qualche minuto e riprova.'
+    : isNetErr(err) ? 'Rete assente o Gmail non risponde.' : 'Gmail ha risposto: ' + err.message;
+  return h('div', {}, h('div', {cls: 'banner'}, icon('warn'), h('span', {}, msg)),
+    h('button', {cls: 'btn sec', style: 'width:100%', onclick: () => err.auth ? mailLogin(mailSheet) : fetchMail(true)}, err.auth ? 'Consenti di nuovo' : 'Riprova'));
+}
+// Corpo dell'email: testo semplice se è sostanzioso, altrimenti HTML (poi ripulito da parseEmail).
+function b64u(s) { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+function bodyText(payload) {
+  const out = {plain: '', html: ''};
+  (function walk(x) {
+    if (!x) return;
+    const mt = String(x.mimeType || '').toLowerCase();
+    if (x.body && x.body.data && (mt === 'text/plain' || mt === 'text/html')) {
+      const ct = ((x.headers || []).find(k => /^content-type$/i.test(k.name)) || {}).value || '';
+      const cs = (ct.match(/charset="?([\w-]+)/i) || [])[1] || 'utf-8';
+      let t; try { t = new TextDecoder(cs).decode(b64u(x.body.data)); } catch (e) { t = new TextDecoder().decode(b64u(x.body.data)); }
+      out[mt === 'text/plain' ? 'plain' : 'html'] += t + '\n';
+    }
+    (x.parts || []).forEach(walk);
+  })(payload);
+  return (out.plain.trim().length > 200 ? out.plain : (out.html || out.plain)).slice(0, 80000);
+}
+async function pickMail(id, subject, from, btn) {
+  if (btn.getAttribute('aria-busy') === 'true') return;
+  btn.setAttribute('aria-busy', 'true'); btn.classList.add('wait');
+  try {
+    const m = await gmail('/messages/' + id + '?format=full&fields=payload');
+    const p = parseEmail({subject, from, text: bodyText(m.payload)});
+    openSheet({title: p.title, date: p.found ? p.date : isoD(new Date()), time: p.time, dur: p.dur, place: p.place, notes: p.notes,
+      _mail: {found: p.found, past: p.past}});
+    requestAnimationFrame(() => { const t = $('sheetTitle'); if (t) t.focus({preventScroll: true}); });
+  } catch (err) {
+    btn.removeAttribute('aria-busy'); btn.classList.remove('wait');
+    if (err.auth || err.off) { const box = $('mList'); if (box) box.replaceChildren(mailErr(err)); }
+    else toast('Non riesco ad aprire l\'email: ' + (isNetErr(err) ? 'rete assente' : err.message), 4000);
+  }
+}
+
 /* ---------- Impostazioni ---------- */
 function openSettings() {
   const n = h('input', {cls: 'in', id: 'sName', value: settings.spouseName, placeholder: 'Il nome che usi a voce'});
@@ -685,7 +923,7 @@ function openSettings() {
     settings.spouseName = n.value.trim(); settings.spouseEmail = em;
     if (cid) settings.clientId = id;
     LS.set('ag.settings', settings);
-    if (changedId) { tokenClient = null; token = null; LS.del('ag.token'); prepareGis(); }
+    if (changedId) { tokenClient = null; mailClient = null; token = null; gtoken = null; LS.del('ag.token'); LS.del('ag.gtoken'); prepareGis(); }
     show(false); render(); toast('Impostazioni salvate');
   }}, icon('check'), 'Salva');
   shell('Impostazioni', [
@@ -700,7 +938,8 @@ function openSettings() {
     isStandalone() ? null : h('button', {cls: 'btn sec', style: 'width:100%;margin-top:8px', onclick: () => { show(false); install(); }}, icon('inst'), "Installa l'app"),
     h('div', {cls: 'info'}, h('b', {}, 'Notifiche: '), 'i promemoria arrivano dall\'app Google Calendar. Tienila installata con le notifiche attive.'),
     h('div', {cls: 'info'}, h('b', {}, 'Priorità: '), 'gli urgenti hanno «[ALTA]» nel titolo e il colore rosso; il recap email delle 7:30 li mette in cima.'),
-    h('div', {cls: 'info'}, h('b', {}, 'Voce: '), 'tocca il microfono e parla; alla fine si apre la scheda da confermare.')
+    h('div', {cls: 'info'}, h('b', {}, 'Voce: '), 'tocca il microfono e parla; alla fine si apre la scheda da confermare.'),
+    h('div', {cls: 'info'}, h('b', {}, 'Da email: '), 'tocca la busta in alto e scegli un\'email di conferma. Le email si leggono solo qui sul telefono e non vengono salvate.')
   ], [h('button', {cls: 'btn sec', onclick: () => show(false)}, 'Chiudi'), saveBtn]);
 }
 
@@ -775,6 +1014,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 /* ---------- Avvio ---------- */
 $('scrim').onclick = () => show(false);
 $('setBtn').onclick = openSettings;
+$('mailBtn').onclick = openMail;
 $('mic').onclick = () => micClick($('mic'), $('q'), true);
 $('qform').onsubmit = e => { e.preventDefault(); quick(); };
 $('q').addEventListener('input', preview);

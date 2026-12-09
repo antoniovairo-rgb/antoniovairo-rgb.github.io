@@ -13,6 +13,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://www.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://accounts.google.com">
+<link rel="dns-prefetch" href="https://gmail.googleapis.com">
 <style>
 :root{
   --bg:#f3f5f9;--card:#fff;--card2:#f7f8fb;--text:#0f172a;--muted:#536074;--line:#e2e6ee;
@@ -162,6 +163,17 @@ details.more>div{padding-bottom:14px}
 .dl{margin:12px 0 0;display:grid;gap:10px}
 .dl div{display:flex;gap:10px;align-items:flex-start;font-size:15px}
 .dl .ic{color:var(--muted);margin-top:1px}
+.lead{margin:0 0 4px;font-size:15.5px}
+.sq{width:48px;height:48px;border-radius:12px;background:var(--pri);color:var(--pri-ink);display:grid;place-items:center;flex:0 0 48px}
+.mrow{display:flex;flex-direction:column;gap:3px;width:100%;text-align:left;background:var(--card2);border:1.5px solid var(--line);border-radius:14px;padding:11px 14px;margin-top:8px}
+.mrow .mt{display:flex;gap:8px;align-items:baseline;font-size:14px;color:var(--muted)}
+.mrow .mt b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.mrow .ms{font-weight:600;font-size:15.5px;word-break:break-word}
+.mrow .mh{display:inline-flex;gap:5px;align-items:center;color:var(--pri-text);font-size:13.5px;font-weight:600}
+.mrow .mn{color:var(--muted);font-size:13.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.mrow.wait{opacity:.55}
+#mList .empty{margin-top:10px;box-shadow:none;background:var(--card2)}
+#mList .skel{margin-top:8px;margin-bottom:0;background:linear-gradient(90deg,var(--card2) 25%,var(--line) 50%,var(--card2) 75%);background-size:200% 100%}
 .info{background:var(--card2);border-radius:12px;padding:12px;margin-top:10px;font-size:14.5px}
 .info ol{margin:0;padding-left:20px}
 .info li{margin:4px 0}
@@ -196,12 +208,15 @@ body.lock .toast{bottom:auto;top:calc(14px + env(safe-area-inset-top))}
   <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18h.01"/></symbol>
   <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 9h6M9 13h6M9 17h3"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.8 7.2l8.2 6 8.2-6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
 </svg>
 
 <div class="wrap" id="main">
   <header>
     <div class="logo" aria-hidden="true"><svg class="ic"><use href="#i-cal"/></svg></div>
     <div class="ttl"><h1>Agenda</h1><div class="sub" id="today"></div></div>
+    <button class="hbtn" id="mailBtn" aria-label="Appuntamento da un'email"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg></button>
     <button class="hbtn" id="refresh" aria-label="Aggiorna dal calendario"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
     <button class="hbtn" id="setBtn" aria-label="Impostazioni"><svg class="ic" aria-hidden="true"><use href="#i-set"/></svg></button>
   </header>
