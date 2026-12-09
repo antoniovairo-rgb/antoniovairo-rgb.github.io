@@ -600,14 +600,33 @@ function micClick(btn, input, auto) {
 }
 
 /* ---------- Installazione e service worker ---------- */
+// Il pulsante è sempre visibile finché l'app non gira installata. Se il browser offre
+// l'installazione diretta (beforeinstallprompt, solo Chrome/Edge) la usa, altrimenti spiega i passi.
 let deferredPrompt = null;
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; $('installBtn').hidden = false; });
+const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+$('installBtn').hidden = isStandalone();
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; });
 window.addEventListener('appinstalled', () => { deferredPrompt = null; $('installBtn').hidden = true; toast('App installata'); });
+function installHelp() {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const steps = ios
+    ? (/CriOS|FxiOS|EdgiOS/i.test(ua)
+        ? ['Tocca il pulsante Condividi (il quadrato con la freccia), nella barra degli indirizzi.', 'Scegli «Aggiungi alla schermata Home».', 'Se non c\'è, apri questa pagina in Safari e ripeti.']
+        : ['Tocca il pulsante Condividi (il quadrato con la freccia in su) in basso.', 'Scorri e scegli «Aggiungi alla schermata Home».', 'Tocca «Aggiungi» in alto a destra.'])
+    : ['Tocca il menu ⋮ in alto a destra di Chrome.', 'Scegli «Installa app» oppure «Aggiungi a schermata Home».', 'Conferma con «Installa».', 'Se non vedi la voce, ricarica la pagina e riprova tra qualche secondo.'];
+  mode = 'help';
+  $('sheetin').replaceChildren(h('div', {cls: 'grab'}), h('h2', {}, '📲 Installa Agenda'),
+    h('ol', {cls: 'info', style: 'padding-left:28px'}, steps.map(s => h('li', {style: 'margin:6px 0'}, s))),
+    h('div', {cls: 'small'}, 'Dopo l\'installazione trovi l\'icona Agenda sulla schermata Home e l\'app si apre a schermo intero.'),
+    h('button', {cls: 'ghost', onclick: () => show(false)}, 'Chiudi'));
+  show(true);
+}
 $('installBtn').onclick = async () => {
-  if (!deferredPrompt) return;
+  if (!deferredPrompt) { installHelp(); return; }
   deferredPrompt.prompt();
-  try { await deferredPrompt.userChoice; } catch (e) {}
-  deferredPrompt = null; $('installBtn').hidden = true;
+  try { const c = await deferredPrompt.userChoice; if (c && c.outcome === 'accepted') $('installBtn').hidden = true; } catch (e) {}
+  deferredPrompt = null;
 };
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
