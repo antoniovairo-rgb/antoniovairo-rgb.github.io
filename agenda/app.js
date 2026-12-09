@@ -166,6 +166,9 @@ function buildEvent(c, s) {
   return {body, sendUpdates: att.length ? 'all' : 'none'};
 }
 
+/** Alta priorità in lettura: solo il prefisso [ALTA] nel titolo (il colore rosso da solo non basta). */
+const isHigh = summary => /^\s*\[ALTA\]/i.test(String(summary || ''));
+
 /** File .iCalendar dalle richieste in coda (orari locali Europe/Rome). */
 function buildIcs(items, stampDate) {
   const f = s => s.replace(/[-:]/g, '').slice(0, 15);
@@ -189,7 +192,7 @@ function buildIcs(items, stampDate) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {parsePhrase, buildEvent, buildIcs, DEF_REM, HI_PREFIX, HI_COLOR};
+  module.exports = {parsePhrase, buildEvent, buildIcs, isHigh, DEF_REM, HI_PREFIX, HI_COLOR};
 }
 
 /* ================= Da qui in giù: solo browser ================= */
@@ -280,7 +283,7 @@ function norm(e) {
   if (s.dateTime) { start = new Date(s.dateTime); if (isNaN(start)) return null; key = romeKey(start); time = romeTime(start); }
   else if (s.date) { key = s.date; start = new Date(s.date + 'T00:00:00'); } else return null;
   const sum = String(e.summary || '(senza titolo)');
-  const hi = /^\s*\[ALTA\]/i.test(sum) || String(e.colorId) === HI_COLOR;
+  const hi = isHigh(sum);
   const link = typeof e.htmlLink === 'string' && e.htmlLink.startsWith('https://') ? e.htmlLink : '';
   return {id: e.id, seriesId: e.recurringEventId || '', key, time, start, title: sum.replace(/^\s*\[ALTA\]\s*/i, ''), hi,
     place: e.location ? String(e.location) : '', rec: !!(e.recurringEventId || e.recurrence), link};

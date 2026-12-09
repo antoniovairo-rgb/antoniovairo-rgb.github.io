@@ -1,6 +1,6 @@
 // Service worker: apertura veloce e funzionamento offline della sola interfaccia.
 // I dati di Google Calendar non vengono mai messi in cache qui.
-const CACHE = 'agenda-v2';
+const CACHE = 'agenda-v3';
 const SHELL = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

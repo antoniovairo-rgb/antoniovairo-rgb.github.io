@@ -19,7 +19,7 @@ scheda di conferma modificabile, lista dei prossimi 30 giorni.
 | `STATO.md` | Cosa è fatto e cosa manca. |
 
 ## Convenzioni (non cambiarle senza OK)
-- **Alta priorità** = titolo con prefisso `[ALTA] ` **e** `colorId` `"11"` (rosso). In lettura un evento è "alta" se ha il prefisso oppure `colorId` 11. Il recap email delle 7:30 si basa su questo.
+- **Alta priorità** = titolo con prefisso `[ALTA] ` **e** `colorId` `"11"` (rosso). In lettura un evento è "alta" **solo** se il titolo inizia con `[ALTA]`: il colore rosso da solo non basta (decisione di Antonio, 9/12/2026). In scrittura si mettono entrambi, così il recap email delle 7:30 li trova comunque (la sua logica non è stata verificata).
 - **Promemoria predefiniti**: popup a 60, 120, 1440, 2880, 10080 minuti (1 h, 2 h, 1 g, 2 g, 1 sett.). **Massimo 5** (limite di Google Calendar). `reminders.useDefault = false`.
 - Fuso orario fisso `Europe/Rome`; date/ore inviate come ora locale + `timeZone`.
 - Senza orario: evento alle 9:00 di 15 minuti.

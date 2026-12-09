@@ -3,7 +3,7 @@
 // Nomi di esempio generici: i dati personali non vanno nel repo.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {parsePhrase, buildEvent, buildIcs, DEF_REM} = require('../app.js');
+const {parsePhrase, buildEvent, buildIcs, isHigh, DEF_REM} = require('../app.js');
 
 const now = new Date(2026, 11, 9, 22, 0);
 const opts = {now, spouseName: 'Anna'};
@@ -75,4 +75,11 @@ test('buildIcs produce un VCALENDAR valido', () => {
   assert.match(ics, /DTSTART;TZID=Europe\/Rome:20261210T100000/);
   assert.match(ics, /TRIGGER:-PT60M/);
   assert.match(ics, /END:VCALENDAR$/);
+});
+
+test('alta priorità in lettura: solo con [ALTA] nel titolo', () => {
+  assert.equal(isHigh('[ALTA] Sopralluogo'), true);
+  assert.equal(isHigh('  [alta] visita'), true);
+  assert.equal(isHigh('Pagare condominio'), false);
+  assert.equal(isHigh(undefined), false);
 });
