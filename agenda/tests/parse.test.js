@@ -1,0 +1,78 @@
+// Test del parser delle frasi: node --test agenda/tests/
+// Data di riferimento fissa: mercoledì 9 dicembre 2026, ore 22:00.
+// Nomi di esempio generici: i dati personali non vanno nel repo.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {parsePhrase, buildEvent, buildIcs, DEF_REM} = require('../app.js');
+
+const now = new Date(2026, 11, 9, 22, 0);
+const opts = {now, spouseName: 'Anna'};
+const P = s => parsePhrase(s, opts);
+
+test('domani alle 10 + titolo', () => {
+  const r = P('domani alle 10 dentista Marco');
+  assert.equal(r.date, '2026-12-10'); assert.equal(r.time, '10:00');
+  assert.equal(r.title, 'Dentista Marco'); assert.equal(r.prio, false); assert.equal(r.invite, false);
+});
+
+test('giorno della settimana, dalle/alle, urgente, con <nome>', () => {
+  const r = P('giovedì dalle 14 alle 18 sopralluogo urgente con Anna');
+  assert.equal(r.date, '2026-12-10'); assert.equal(r.time, '14:00'); assert.equal(r.dur, 240);
+  assert.equal(r.prio, true); assert.equal(r.invite, true); assert.equal(r.title, 'Sopralluogo');
+});
+
+test('ricorrenza settimanale su un giorno', () => {
+  const r = P('ogni lunedì alle 17:30 nuoto Luca');
+  assert.equal(r.repeat, 'WEEKLY'); assert.equal(r.date, '2026-12-14'); assert.equal(r.time, '17:30');
+  assert.equal(r.title, 'Nuoto Luca');
+});
+
+test('data con mese per esteso', () => {
+  const r = P('il 23 dicembre alle 10:30 Leroy Merlin');
+  assert.equal(r.date, '2026-12-23'); assert.equal(r.time, '10:30'); assert.equal(r.title, 'Leroy Merlin');
+});
+
+test('"con mia moglie" invita anche senza nome impostato', () => {
+  const r = parsePhrase('venerdì alle 20 cena con mia moglie', {now});
+  assert.equal(r.invite, true); assert.equal(r.title, 'Cena'); assert.equal(r.date, '2026-12-11');
+});
+
+test('senza nome impostato "con X" non invita nessuno', () => {
+  const r = parsePhrase('domani alle 9 caffè con Anna', {now});
+  assert.equal(r.invite, false);
+});
+
+test('altre forme: pomeriggio, mese prossimo anno, ogni mese', () => {
+  assert.equal(P('domani alle 3 del pomeriggio banca').time, '15:00');
+  assert.equal(P('il 5 gennaio alle 9 visita').date, '2027-01-05');
+  assert.equal(P('ogni mese pagare condominio').repeat, 'MONTHLY');
+  assert.equal(P('dopodomani stasera cinema').time, '20:00');
+});
+
+test('buildEvent: alta priorità, promemoria, invito, ricorrenza', () => {
+  const c = Object.assign(P('ogni lunedì alle 17:30 nuoto urgente con Anna'), {rem: DEF_REM.slice(), other: ''});
+  const {body, sendUpdates, error} = buildEvent(c, {spouseName: 'Anna', spouseEmail: 'anna@example.com'});
+  assert.equal(error, undefined);
+  assert.equal(body.summary, '[ALTA] Nuoto');
+  assert.equal(body.colorId, '11');
+  assert.deepEqual(body.reminders.overrides.map(x => x.minutes), [60, 120, 1440, 2880, 10080]);
+  assert.equal(body.reminders.useDefault, false);
+  assert.deepEqual(body.recurrence, ['RRULE:FREQ=WEEKLY']);
+  assert.equal(body.start.dateTime, '2026-12-14T17:30:00'); assert.equal(body.start.timeZone, 'Europe/Rome');
+  assert.equal(body.end.dateTime, '2026-12-14T18:30:00');
+  assert.equal(body.attendees[0].email, 'anna@example.com'); assert.equal(sendUpdates, 'all');
+});
+
+test('buildEvent: invito senza email impostata dà errore chiaro', () => {
+  const c = Object.assign(P('domani alle 10 cena con mia moglie'), {rem: []});
+  assert.match(buildEvent(c, {}).error, /email/);
+});
+
+test('buildIcs produce un VCALENDAR valido', () => {
+  const ev = buildEvent(Object.assign(P('domani alle 10 dentista'), {rem: [60]}), {});
+  const ics = buildIcs([{id: 'x', ...ev}], new Date(Date.UTC(2026, 11, 9)));
+  assert.match(ics, /^BEGIN:VCALENDAR\r\n/);
+  assert.match(ics, /DTSTART;TZID=Europe\/Rome:20261210T100000/);
+  assert.match(ics, /TRIGGER:-PT60M/);
+  assert.match(ics, /END:VCALENDAR$/);
+});

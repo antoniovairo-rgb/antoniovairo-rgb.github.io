@@ -1,0 +1,44 @@
+# Agenda — istruzioni per chi lavora su questa cartella
+
+## Obiettivo
+PWA installabile dal telefono, pubblicata su https://antoniovairo-rgb.github.io/agenda/,
+che legge e scrive direttamente su Google Calendar (calendario `primary` dell'utente che accede)
+dal browser, con Google Identity Services + Calendar API REST. Nessun server.
+Interfaccia semplicissima e veloce: inserimento rapido scritto o vocale in italiano,
+scheda di conferma modificabile, lista dei prossimi 30 giorni.
+
+## File
+| File | Ruolo |
+|---|---|
+| `index.html` | Struttura e stile (mobile, tema scuro automatico, barra rapida in basso, scheda). Carica `config.js`, GIS (`accounts.google.com/gsi/client`) e `app.js`. |
+| `app.js` | Tutta la logica. In alto le funzioni pure (`parsePhrase`, `buildEvent`, `buildIcs`), esportate per Node; sotto, dentro `if (typeof document !== 'undefined')`, la parte browser: accesso, Calendar API, lista, scheda, impostazioni, voce, coda offline, installazione, registrazione di `sw.js`. |
+| `config.js` | `clientId` OAuth (non è un segreto). Se vuoto, l'app lo chiede e lo salva nel `localStorage`. |
+| `sw.js` | Service worker: rete prima, cache se offline, solo per i file di `/agenda/`. Le API Google non passano mai dalla cache. Aumentare `CACHE` (`agenda-vN`) quando cambiano i file. |
+| `manifest.webmanifest` | Installazione e scorciatoie `?new=1` (scheda vuota) e `?voice=1` (dettatura). |
+| `tests/parse.test.js` | Test del parser e della costruzione degli eventi. |
+| `STATO.md` | Cosa è fatto e cosa manca. |
+
+## Convenzioni (non cambiarle senza OK)
+- **Alta priorità** = titolo con prefisso `[ALTA] ` **e** `colorId` `"11"` (rosso). In lettura un evento è "alta" se ha il prefisso oppure `colorId` 11. Il recap email delle 7:30 si basa su questo.
+- **Promemoria predefiniti**: popup a 60, 120, 1440, 2880, 10080 minuti (1 h, 2 h, 1 g, 2 g, 1 sett.). **Massimo 5** (limite di Google Calendar). `reminders.useDefault = false`.
+- Fuso orario fisso `Europe/Rome`; date/ore inviate come ora locale + `timeZone`.
+- Senza orario: evento alle 9:00 di 15 minuti.
+- Ricorrenza: `RRULE:FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`.
+- Invito: con invitati `sendUpdates=all`, altrimenti `none`. "con mia moglie" o "con <nome impostato>" attiva l'invito.
+- Eliminazione sempre a doppio tocco; per gli eventi ricorrenti si sceglie "Solo questa" o "Tutta la serie". `sendUpdates=all`.
+- Chiavi `localStorage`: `ag.settings`, `ag.token`, `ag.queue`, `ag.tpl`, `ag.cache`.
+
+## Regole
+- **Niente dati personali nel codice, nei test o nei commit**: il repo è pubblico. Nome ed email della persona da invitare e l'ID client si impostano dall'app (⚙︎). Nei test usare nomi ed email di esempio (`example.com`).
+- **Non toccare `.well-known/assetlinks.json`** (serve alle app Android dei giochi).
+- Lavorare sul ramo `agenda`. **Unire in `main` solo dopo l'OK esplicito di Antonio**, dopo che ha provato l'app.
+- Scope OAuth unico: `https://www.googleapis.com/auth/calendar.events`. Non chiedere altri permessi.
+- Niente librerie esterne o build: file statici serviti da GitHub Pages.
+
+## Come provare
+1. Test automatici (Node 18+): `TZ=Europe/Rome node --test agenda/tests/*.test.js`
+2. Sintassi: `node --check agenda/app.js && node --check agenda/sw.js`
+3. In locale: dalla radice del repo `python3 -m http.server 8000` e apri `http://localhost:8000/agenda/`.
+   L'accesso Google funziona in locale solo se `http://localhost:8000` è tra le origini autorizzate dell'ID client.
+4. Sul telefono (dopo l'unione in `main`): apri https://antoniovairo-rgb.github.io/agenda/, inserisci l'ID client in ⚙︎, "Accedi con Google", prova una frase, poi "Installa".
+5. Limite noto: il token di Google dura circa un'ora; scaduto, l'app mostra "Accedi con Google" (un tocco). Quello che salvi nel frattempo va in "Da sincronizzare".
