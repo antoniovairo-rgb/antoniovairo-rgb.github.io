@@ -3,7 +3,7 @@
 // Nomi di esempio generici: i dati personali non vanno nel repo.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {parsePhrase, buildEvent, buildIcs, isHigh, DEF_REM} = require('../app.js');
+const {parsePhrase, buildEvent, buildIcs, isHigh, describe, DEF_REM} = require('../app.js');
 
 const now = new Date(2026, 11, 9, 22, 0);
 const opts = {now, spouseName: 'Anna'};
@@ -82,4 +82,12 @@ test('alta priorità in lettura: solo con [ALTA] nel titolo', () => {
   assert.equal(isHigh('  [alta] visita'), true);
   assert.equal(isHigh('Pagare condominio'), false);
   assert.equal(isHigh(undefined), false);
+});
+
+test('anteprima leggibile della frase', () => {
+  const o = P('giovedì dalle 14 alle 18 sopralluogo urgente con Anna');
+  assert.equal(describe(o, {now, spouseName: 'Anna'}), 'domani 14:00–18:00 · urgente · con Anna');
+  const w = P('ogni lunedì alle 17:30 nuoto Luca');
+  assert.equal(describe(w, {now}), 'lun 14 dic 17:30–18:30 · ogni settimana');
+  assert.equal(describe(P('il 23 dicembre Leroy Merlin'), {now}), 'mer 23 dic, senza orario');
 });
