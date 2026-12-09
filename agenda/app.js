@@ -222,6 +222,7 @@ function cleanText(t) {
     .replace(/<[^>]+>/g, ' ')
     .replace(/&(#\d+|[a-z]+);/gi, (m, e) => e[0] === '#' ? String.fromCharCode(+e.slice(1)) : (HTML_ENT[e] ?? m))
     .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[\u034F\u00AD\u200B-\u200F\u2060\uFEFF]/g, '')
     .replace(/[|*# \t]+/g, ' ')
     .replace(/ +/g, ' ')
     .replace(/ *\n[\s]*/g, '\n')
@@ -252,18 +253,23 @@ function findDates(t, now) {
 }
 // Ora "10:30" o "10.30", con eventuale fine "- 13:00"; esclude pezzi di date come 15.12.2026.
 const TIME_RE = /(?<![\d.:/])([01]?\d|2[0-3])[:.]([0-5]\d)(?![.:/]?\d)(?:\s*(?:-|–|alle|a)\s*([01]?\d|2[0-3])[:.]([0-5]\d)(?!\d))?/;
+// Prima ora valida nel pezzo di testo; "00:00" è quasi sempre un segnaposto e si salta.
 function timeIn(seg) {
-  const m = TIME_RE.exec(seg); if (!m) return null;
-  let dur = 60;
-  if (m[3]) { const d = (+m[3] * 60 + +m[4]) - (+m[1] * 60 + +m[2]); if (d > 0) dur = d; }
-  return {time: pad(+m[1]) + ':' + m[2], dur};
+  const re = new RegExp(TIME_RE.source, 'g'); let m;
+  while ((m = re.exec(seg))) {
+    if (+m[1] === 0 && +m[2] === 0) continue;
+    let dur = 60;
+    if (m[3]) { const d = (+m[3] * 60 + +m[4]) - (+m[1] * 60 + +m[2]); if (d > 0) dur = d; }
+    return {time: pad(+m[1]) + ':' + m[2], dur, at: m.index};
+  }
+  return null;
 }
 function senderName(from) {
   const s = String(from || '');
   const m = s.match(/^\s*"?([^"<]+?)"?\s*</);
   return (m ? m[1] : s.replace(/@.*/, '')).trim();
 }
-const GENERIC = new RegExp(B1 + '(?:riepilogo|notifica|accettazione|conferma(?:t[oa])?|confirmation|appointment|booking|reservation|appuntament[oi]|prenotazion[ei]|programmat[oa]|con successo|in attesa di|il tuo|la tua|è stat[oa]|ricevut[oa]|tuo|tua|di|del|della|per|il|la|al|ecco)' + B2, 'gi');
+const GENERIC = new RegExp(B1 + '(?:riepilogo|giorno|notifica|accettazione|conferma(?:t[oa])?|confirmation|appointment|booking|reservation|appuntament[oi]|prenotazion[ei]|programmat[oa]|con successo|in attesa di|il tuo|la tua|è stat[oa]|ricevut[oa]|tuo|tua|di|del|della|per|il|la|al|ecco)' + B2, 'gi');
 /** Titolo breve dall'oggetto; se resta solo testo generico usa il mittente. */
 function titleFrom(subj, sender) {
   let s = String(subj || '')
@@ -271,7 +277,11 @@ function titleFrom(subj, sender) {
     .replace(/\s+[-–]\s+(?:cliente|ordine|order|pratica)\b.*$/i, '')
     .replace(/\b(?:n[°º.]|nr\.?|numero)\s*/gi, ' ')
     .replace(/\b(?=(?:[A-Z-]*\d){4})[A-Z0-9-]{6,}(?:,[A-Z0-9-]+)*\b/gi, ' ');
-  const core = s.replace(GENERIC, ' ').replace(/[!:,;]|\s[-–](?=\s)/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s.replace(new RegExp(B1 + '(?:(?:il\\s+)?giorno\\s+)?(?:(?:' + WDRE + ')\\s+)?\\d{1,2}\\s+(?:' + MO.join('|') + ')(?:\\s+\\d{4})?' + B2, 'gi'), ' ')
+    .replace(/\b(?:il\s+)?\d{1,4}[./-]\d{1,2}(?:[./-]\d{2,4})?\b/g, ' ')
+    .replace(/\b(?:alle\s+ore|alle|ore|dalle)\s+\d{1,2}[:.]\d{2}\b|\b\d{1,2}[:.]\d{2}\b/gi, ' ');
+  const core = s.replace(GENERIC, ' ').replace(/[!:,;]/g, ' ').replace(/\s+/g, ' ')
+    .replace(/(?:\s[-–])+(?=\s)/g, ' -').replace(/^[\s\-–]+|[\s\-–]+$/g, '');
   const t = core.length >= 3 ? core : (sender || s.trim() || 'Appuntamento');
   return (t[0].toUpperCase() + t.slice(1)).slice(0, 60);
 }
@@ -288,11 +298,19 @@ function parseEmail(mail, opts = {}) {
   const pick = dates.find(d => d.date >= today) || dates[0] || null;
   let time = '', dur = 60;
   if (pick) {
-    const r = timeIn(all.slice(pick.end, pick.end + 140)) || timeIn(all.slice(Math.max(0, pick.i - 80), pick.i));
+    // La stessa data può comparire più volte (oggetto, testo, riquadro): vale l'ora più vicina dopo una di queste.
+    let best = null;
+    for (const d of dates.filter(x => x.date === pick.date)) {
+      const r = timeIn(all.slice(d.end, d.end + 120));
+      if (r && (!best || r.at < best.at)) best = r;
+    }
+    const r = best || timeIn(all.slice(Math.max(0, pick.i - 80), pick.i));
     if (r) { time = r.time; dur = r.dur; }
   }
   let place = '';
-  const pm = all.match(/(?:presso(?:\s+il\s+negozio\s+di)?|indirizzo|luogo|sede)\s*:?\s*([^\n]{3,120})/i);
+  // "Presso …" oppure un'etichetta seguita da due punti o da un a capo (tabelle); mai la sede legale né l'indirizzo email.
+  const pm = all.match(/(?:presso(?:\s+il\s+negozio\s+di)?(?![\wÀ-ÿ])|(?:indirizzo|luogo|sede|location|dove)(?=[ \t]*(?::|\n)))\s*:?\s*([^\n]{3,120})/i)
+    || all.match(/(?:^|\n)\s*((?:via|viale|piazza|piazzale|corso|largo|vicolo|lungotevere|strada|località)\s+[^\n]{2,60}?\d[^\n]{0,50})/i);
   if (pm) {
     place = pm[1].split(/\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ' ]{1,25}:\s/)[0].split(/\.\s|\s{2,}|\s+(?:alle|ore|dalle|il giorno|il|entro)\s+\d/i)[0].replace(/[\s,.;:]+$/, '').trim().slice(0, 70);
   }

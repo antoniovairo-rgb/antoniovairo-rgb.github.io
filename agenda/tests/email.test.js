@@ -49,5 +49,28 @@ test('pezzi di date non scambiati per orari', () => {
 test('pulizia testo e titoli', () => {
   assert.equal(cleanText('<style>p{}</style><b>Ciao</b>&nbsp;&egrave; <a href="https://x.it">qui</a>'), 'Ciao è qui');
   assert.equal(titleFrom('Conferma appuntamento', 'Officina Esempio'), 'Officina Esempio');
-  assert.equal(titleFrom('Il tuo tagliando del 12/01', 'Officina'), 'Tagliando 12/01');
+  assert.equal(titleFrom('Il tuo tagliando del 12/01', 'Officina'), 'Tagliando');
+});
+
+test('prenotazione ristorante: titolo senza data, ora dal testo, indirizzo e non la sede legale', () => {
+  const html = '<p>La conferma della tua prenotazione</p><div>͏‌ ﻿͏‌ ﻿͏‌ ﻿͏‌ ﻿</div>' +
+    '<p>Ciao, il tuo tavolo è confermato</p><p>Preparati per la prenotazione del giorno sabato 19 dicembre alle ore 20:00.</p>' +
+    '<div>Trattoria Esempio</div><div>sabato 19 dicembre</div><div>20:00</div><div>4 persone</div><div>Via Esempio, 10, 00100 Roma</div>' +
+    '<p>Registrata con il numero 123 Sede legale: 1 rue Exemple, 75000 Parigi, Francia</p>';
+  const r = E('La conferma della tua prenotazione per Trattoria Esempio - Roma  il giorno sabato 19 dicembre', 'Piattaforma <info@example.com>', html);
+  assert.equal(r.title, 'Trattoria Esempio - Roma'); assert.equal(r.date, '2026-12-19'); assert.equal(r.time, '20:00');
+  assert.equal(r.place, 'Via Esempio, 10, 00100 Roma');
+});
+
+test('assistenza a domicilio: niente luogo da "indirizzo email" o sede legale', () => {
+  const r = E('Marca Appointment Confirmation: 1234567890', 'Assistenza <x@example.com>',
+    '<p>Data: Mar 15.12.2026</p><p>Orario: 08:00 - 13:00</p><p>avente sede legale in Via Esempio n. 1, 20100 Milano. Scrivici all\'indirizzo email:</p><a href="mailto:a@example.com">a@example.com</a>');
+  assert.equal(r.title, 'Marca'); assert.equal(r.time, '08:00'); assert.equal(r.dur, 300); assert.equal(r.place, '');
+});
+
+test('tabella con etichette: "Location" su riga a parte, 00:00 ignorato', () => {
+  const r = E('Spa Esempio - Conferma Prenotazione ABC2026123456', 'noreply@example.com',
+    '<table><tr><td><p>Location</p></td><td><p>Spa Esempio</p></td></tr><tr><td><p>Data</p></td><td><p>20 dicembre 2026</p></td></tr></table>' +
+    '<table><tr><td><p>20/12/26 00:00</p></td><td><p>Ingresso</p></td></tr><tr><td><p>20/12/26 10:30</p></td><td><p>Massaggio</p></td></tr></table>');
+  assert.equal(r.title, 'Spa Esempio'); assert.equal(r.date, '2026-12-20'); assert.equal(r.time, '10:30'); assert.equal(r.place, 'Spa Esempio');
 });
