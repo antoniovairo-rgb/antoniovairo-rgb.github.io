@@ -18,6 +18,7 @@ const MAX_REM = 5;
 const DEF_REM = [60, 120, 1440, 2880, 10080];
 const REM = [{m:0,l:"All'ora"},{m:60,l:'1 ora'},{m:120,l:'2 ore'},{m:1440,l:'1 giorno'},{m:2880,l:'2 giorni'},{m:4320,l:'3 giorni'},{m:10080,l:'1 settimana'}];
 const REP = [{v:'',l:'Una volta'},{v:'DAILY',l:'Ogni giorno'},{v:'WEEKLY',l:'Ogni settimana'},{v:'MONTHLY',l:'Ogni mese'},{v:'YEARLY',l:'Ogni anno'}];
+const REM_DAY = [{m:0,l:'Il giorno stesso'},{m:1440,l:'1 giorno prima'},{m:2880,l:'2 giorni prima'},{m:4320,l:'3 giorni prima'},{m:10080,l:'1 settimana prima'}];
 const DUR = [{m:15,l:'15 min'},{m:30,l:'30 min'},{m:60,l:'1 ora'},{m:120,l:'2 ore'},{m:240,l:'4 ore'}];
 
 const pad = n => String(n).padStart(2, '0');
@@ -137,6 +138,15 @@ function parsePhrase(text, opts = {}) {
 }
 
 /**
+ * Promemoria per gli eventi "Giornata". Google li conta dalla mezzanotte d'inizio:
+ * -540 = il giorno stesso alle 9:00, 900 = il giorno prima alle 9:00 (stessi valori che usa Google Calendar).
+ * Le scelte sotto il giorno (all'ora, 1 ora, 2 ore) diventano "il giorno stesso alle 9".
+ */
+function dayRem(rem) {
+  return [...new Set(rem.map(m => m < 1440 ? -540 : m - 1440 + 900))].sort((a, b) => a - b).slice(0, MAX_REM);
+}
+
+/**
  * Trasforma la scheda compilata nel corpo per Calendar API events.insert.
  * Restituisce {body, sendUpdates} oppure {error}.
  */
@@ -144,21 +154,28 @@ function buildEvent(c, s) {
   const title = String(c.title || '').trim();
   if (!title) return {error: 'Scrivi cosa devi fare'};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date || '')) return {error: 'Scegli una data'};
-  const time = c.time || '09:00';
-  const [y, mo, g] = c.date.split('-').map(Number), [hh, mm] = time.split(':').map(Number);
-  const st = new Date(y, mo - 1, g, hh, mm);
-  const en = new Date(st.getTime() + (c.time ? c.dur : 15) * 60000);
+  const [y, mo, g] = c.date.split('-').map(Number);
   const att = [];
   if (c.invite) {
     if (!s.spouseEmail) return {error: 'Imposta l\'email della persona da invitare in ⚙︎'};
     att.push({email: s.spouseEmail, displayName: s.spouseName || undefined});
   }
   if (c.other) { if (EMAIL_RE.test(c.other)) att.push({email: c.other}); else return {error: 'Email invitato non valida'}; }
-  const rem = [...new Set(c.rem || [])].sort((a, b) => a - b).slice(0, MAX_REM);
+  let start, end, rem;
+  if (c.time) {
+    const [hh, mm] = c.time.split(':').map(Number), st = new Date(y, mo - 1, g, hh, mm);
+    start = {dateTime: fmtLocal(st), timeZone: TZ};
+    end = {dateTime: fmtLocal(new Date(st.getTime() + c.dur * 60000)), timeZone: TZ};
+    rem = [...new Set(c.rem || [])].sort((a, b) => a - b).slice(0, MAX_REM);
+  } else {
+    // Senza orario: evento "Giornata" (tutto il giorno), come quelli creati in Google Calendar.
+    start = {date: c.date};
+    end = {date: isoD(new Date(y, mo - 1, g + 1))};
+    rem = dayRem(c.rem || []);
+  }
   const body = {
     summary: (c.prio ? HI_PREFIX + ' ' : '') + title,
-    start: {dateTime: fmtLocal(st), timeZone: TZ},
-    end: {dateTime: fmtLocal(en), timeZone: TZ},
+    start, end,
     reminders: {useDefault: false, overrides: rem.map(m => ({method: 'popup', minutes: m}))}
   };
   if (c.prio) body.colorId = HI_COLOR;
@@ -181,13 +198,16 @@ function buildIcs(items, stampDate) {
   items.forEach((it, i) => {
     const r = it.body;
     L.push('BEGIN:VEVENT', 'UID:agenda-' + (it.id || i) + '@agenda.local', 'DTSTAMP:' + stamp,
-      'DTSTART;TZID=' + TZ + ':' + f(r.start.dateTime), 'DTEND;TZID=' + TZ + ':' + f(r.end.dateTime), 'SUMMARY:' + esc(r.summary));
+      ...(r.start.date
+        ? ['DTSTART;VALUE=DATE:' + r.start.date.replace(/-/g, ''), 'DTEND;VALUE=DATE:' + r.end.date.replace(/-/g, '')]
+        : ['DTSTART;TZID=' + TZ + ':' + f(r.start.dateTime), 'DTEND;TZID=' + TZ + ':' + f(r.end.dateTime)]),
+      'SUMMARY:' + esc(r.summary));
     if (r.location) L.push('LOCATION:' + esc(r.location));
     if (r.description) L.push('DESCRIPTION:' + esc(r.description));
     if (r.recurrence) L.push(...r.recurrence);
     (r.attendees || []).forEach(a => L.push('ATTENDEE;RSVP=TRUE:mailto:' + a.email));
     ((r.reminders && r.reminders.overrides) || []).forEach(a =>
-      L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(r.summary), 'TRIGGER:-PT' + a.minutes + 'M', 'END:VALARM'));
+      L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(r.summary), 'TRIGGER:' + (a.minutes < 0 ? 'PT' + -a.minutes : '-PT' + a.minutes) + 'M', 'END:VALARM'));
     L.push('END:VEVENT');
   });
   L.push('END:VCALENDAR');
@@ -202,7 +222,7 @@ function describe(o, opts = {}) {
   const [y, m, g] = o.date.split('-').map(Number);
   const d = o.date === isoD(now) ? 'oggi' : o.date === isoD(addDays(now, 1)) ? 'domani'
     : new Date(y, m - 1, g).toLocaleDateString('it-IT', {weekday: 'short', day: 'numeric', month: 'short'});
-  const parts = [d + (o.time ? ' ' + o.time + '–' + endTime(o) : ', senza orario')];
+  const parts = [d + (o.time ? ' ' + o.time + '–' + endTime(o) : ', tutto il giorno')];
   if (o.repeat) parts.push(REP_L[o.repeat]);
   if (o.prio) parts.push('urgente');
   if (o.invite) parts.push('con ' + (opts.spouseName || 'invito'));
@@ -320,7 +340,7 @@ function parseEmail(mail, opts = {}) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {parsePhrase, buildEvent, buildIcs, isHigh, describe, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
+  module.exports = {parsePhrase, buildEvent, buildIcs, isHigh, describe, dayRem, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
 }
 
 /* ================= Da qui in giù: solo browser ================= */
@@ -352,10 +372,26 @@ function icon(name, small) {
   const u = document.createElementNS(SVGNS, 'use'); u.setAttribute('href', '#i-' + name); s.append(u); return s;
 }
 let tt;
-function toast(m, ms = 2800) { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), ms); }
+// act = {l: 'Annulla', fn}: il messaggio mostra un pulsante e resta più a lungo.
+function toast(m, ms = 2800, act) {
+  const t = $('toast');
+  t.replaceChildren(...[h('span', {}, m), act && h('button', {cls: 'tact', onclick: () => { t.classList.remove('show', 'act'); act.fn(); }}, act.l)].filter(Boolean));
+  t.classList.toggle('act', !!act); t.classList.add('show');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show', 'act'), act ? Math.max(ms, 6000) : ms);
+}
 
 /* ---------- Stato ---------- */
-const settings = Object.assign({spouseName: '', spouseEmail: '', clientId: ''}, LS.get('ag.settings', {}));
+const settings = Object.assign({spouseName: '', spouseEmail: '', clientId: '', theme: 'light', quickSave: true}, LS.get('ag.settings', {}));
+// Aspetto: chiaro (predefinito, scelta di Antonio), scuro o come il telefono.
+const THEMES = [{v: 'light', l: 'Chiaro'}, {v: 'dark', l: 'Scuro'}, {v: 'auto', l: 'Come il telefono'}];
+function applyTheme() {
+  const t = THEMES.some(x => x.v === settings.theme) ? settings.theme : 'light';
+  document.documentElement.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  const m = document.getElementById('themeColor'); if (m) m.content = dark ? '#0b1020' : '#f3f5f9';
+}
+applyTheme();
+if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 const cfgId = () => (window.AGENDA_CONFIG && window.AGENDA_CONFIG.clientId) || '';
 const clientId = () => cfgId() || settings.clientId || '';
 let templates = LS.get('ag.tpl', []), queue = LS.get('ag.queue', []);
@@ -584,7 +620,7 @@ async function retryQueue(silent) {
   const left = []; let ok = 0, i = 0;
   for (; i < queue.length; i++) {
     const q = queue[i];
-    try { await gapi('?sendUpdates=' + q.sendUpdates, {method: 'POST', body: JSON.stringify(q.body)}); ok++; }
+    try { await insertEv(q); ok++; }
     catch (e) { left.push(q); if (e.auth) { i++; break; } }
   }
   left.push(...queue.slice(i));
@@ -602,22 +638,35 @@ function downloadIcs(items) {
 
 /* ---------- Barra rapida con anteprima ---------- */
 let pvT;
+// Barra rapida: con il testo il tasto diventa ✓ e salva subito (con "Annulla" dopo); "Modifica" apre la scheda.
+function updGo() {
+  const has = !!$('q').value.trim(), direct = has && settings.quickSave, go = $('go');
+  go.replaceChildren(icon(direct ? 'check' : 'plus'));
+  go.setAttribute('aria-label', direct ? 'Salva subito' : has ? 'Controlla e salva' : 'Nuovo appuntamento');
+}
+function parsedQuick() {
+  const text = $('q').value.trim();
+  const d = Object.assign(blank(), parsePhrase(text, {spouseName: settings.spouseName}));
+  if (!d.title) d.title = text.slice(0, 80);
+  return d;
+}
 function preview() {
   clearTimeout(pvT);
+  updGo();
   pvT = setTimeout(() => {
     const text = $('q').value.trim(), box = $('preview');
     if (text.length < 3) { box.classList.remove('on'); box.replaceChildren(); return; }
     const o = parsePhrase(text, {spouseName: settings.spouseName});
-    box.replaceChildren(icon('clock', true), h('span', {}, (o.title ? o.title + ' · ' : '') + describe(o, {spouseName: inviteName()})));
+    box.replaceChildren(icon('clock', true), h('span', {}, (o.title ? o.title + ' · ' : '') + describe(o, {spouseName: inviteName()})),
+      h('button', {type: 'button', cls: 'pvEdit', onclick: () => openSheet(parsedQuick())}, 'Modifica'));
     box.classList.add('on');
   }, 90);
 }
-function quick() {
-  const text = $('q').value.trim();
-  if (!text) { openSheet(blank()); return; }
-  const d = Object.assign(blank(), parsePhrase(text, {spouseName: settings.spouseName}));
-  if (!d.title) d.title = text.slice(0, 80);
-  openSheet(d);
+function quick(fromVoice) {
+  if (!$('q').value.trim()) { openSheet(blank()); return; }
+  const d = parsedQuick();
+  if (fromVoice || !settings.quickSave) { openSheet(d); return; }
+  cur = d; save(null);
 }
 function clearQuick() { $('q').value = ''; preview(); }
 
@@ -727,19 +776,24 @@ function renderNew() {
   const no = h('textarea', {cls: 'in', id: 'fNotes', rows: '2', placeholder: 'Facoltative'}, c.notes); no.oninput = () => c.notes = no.value;
   const ot = h('input', {cls: 'in', id: 'fOther', type: 'email', value: c.other, placeholder: 'nome@gmail.com', inputmode: 'email'}); ot.oninput = () => c.other = ot.value.trim();
   const quickDates = [['Oggi', 0], ['Domani', 1], ['Dopodomani', 2], ['Tra 1 settimana', 7]].map(([l, n]) => ({l, v: isoD(addDays(td, n))}));
-  const quickTimes = [{l: 'Senza orario', v: ''}, {l: '9:00', v: '09:00'}, {l: '10:00', v: '10:00'}, {l: '12:00', v: '12:00'}, {l: '15:00', v: '15:00'}, {l: '17:30', v: '17:30'}, {l: '18:00', v: '18:00'}, {l: '20:00', v: '20:00'}];
+  const quickTimes = [{l: 'Tutto il giorno', v: ''}, {l: '9:00', v: '09:00'}, {l: '10:00', v: '10:00'}, {l: '12:00', v: '12:00'}, {l: '15:00', v: '15:00'}, {l: '17:30', v: '17:30'}, {l: '18:00', v: '18:00'}, {l: '20:00', v: '20:00'}];
   const toggle = (cls, ic, label, sub, on, fn) => h('button', {type: 'button', cls: 'tg' + (cls ? ' ' + cls : ''), 'data-k': 'tg:' + ic, 'aria-pressed': String(!!on), onclick: () => { fn(); rerender(); }},
     icon(ic), h('span', {}, label, h('small', {}, sub)));
-  const invName = inviteName();
+  const invName = inviteName(), nRem = c.time ? c.rem.length : dayRem(c.rem).length;
   const more = h('details', {cls: 'more', open: c._more},
     h('summary', {}, icon('chev', true), 'Altre opzioni',
-      h('small', {}, [c.repeat ? REP_L[c.repeat] : 'una volta', c.rem.length + ' promemoria', c.place ? 'luogo' : ''].filter(Boolean).join(' · '))),
+      h('small', {}, [c.repeat ? REP_L[c.repeat] : 'una volta', nRem + ' promemoria', c.place ? 'luogo' : ''].filter(Boolean).join(' · '))),
     h('div', {},
       h('span', {cls: 'lbl', id: 'lRep'}, 'Si ripete?'), chipRow('rep', 'Ripetizione', REP, o => o.v === c.repeat, o => c.repeat = o.v),
-      h('span', {cls: 'lbl'}, 'Promemoria (' + c.rem.length + '/' + MAX_REM + ')'),
-      chipRow('rem', 'Promemoria', REM, o => c.rem.includes(o.m), o => {
+      h('span', {cls: 'lbl'}, (c.time ? 'Promemoria' : 'Promemoria alle 9:00') + ' (' + nRem + '/' + MAX_REM + ')'),
+      c.time ? chipRow('rem', 'Promemoria', REM, o => c.rem.includes(o.m), o => {
         if (c.rem.includes(o.m)) c.rem = c.rem.filter(x => x !== o.m);
         else if (c.rem.length >= MAX_REM) toast('Google Calendar accetta al massimo 5 promemoria');
+        else c.rem = [...c.rem, o.m];
+      }) : chipRow('remd', 'Promemoria alle 9:00', REM_DAY, o => o.m ? c.rem.includes(o.m) : c.rem.some(x => x < 1440), o => {
+        const on = o.m ? c.rem.includes(o.m) : c.rem.some(x => x < 1440);
+        if (on) c.rem = c.rem.filter(x => o.m ? x !== o.m : x >= 1440);
+        else if (dayRem(c.rem).length >= MAX_REM) toast('Google Calendar accetta al massimo 5 promemoria');
         else c.rem = [...c.rem, o.m];
       }),
       h('label', {cls: 'lbl', for: 'fPlace'}, 'Dove'), pl,
@@ -785,25 +839,46 @@ function enqueue(ev) {
   queue.push(Object.assign({id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6)}, ev));
   LS.set('ag.queue', queue);
 }
+async function undo(id, ev) {
+  try {
+    await gapi('/' + encodeURIComponent(id) + '?sendUpdates=' + ev.sendUpdates, {method: 'DELETE'});
+    toast(ev.body.attendees ? 'Annullato · invito ritirato' : 'Annullato');
+  } catch (e) { toast(e.auth ? 'Accesso scaduto: elimina l\'evento dalla lista' : 'Non sono riuscito ad annullare: eliminalo dalla lista', 4500); }
+  load();
+}
+// Se Google rifiutasse il promemoria "il giorno stesso alle 9" (minuti negativi), riprova senza.
+async function insertEv(ev) {
+  const post = b => gapi('?sendUpdates=' + ev.sendUpdates, {method: 'POST', body: JSON.stringify(b)});
+  try { return await post(ev.body); }
+  catch (e) {
+    const ov = (ev.body.reminders && ev.body.reminders.overrides) || [];
+    if (e.status !== 400 || !ov.some(r => r.minutes < 0)) throw e;
+    return post(Object.assign({}, ev.body, {reminders: {useDefault: false, overrides: ov.filter(r => r.minutes >= 0)}}));
+  }
+}
+// btn = Salva della scheda; null = salvataggio diretto dalla barra (tasto ✓).
 async function save(btn) {
-  if (!btn || btn.disabled) return;
+  const b = btn || $('go'), direct = !btn;
+  if (b.disabled) return;
   const ev = buildEvent(cur, settings);
-  if (ev.error) { toast(ev.error); return; }
+  if (ev.error) { if (direct) openSheet(cur); toast(ev.error); return; }
+  const what = describe(cur, {spouseName: inviteName()});
   if (!cur._mail) remember(cur);
-  const done = msg => { show(false); clearQuick(); toast(msg, 3800); render(); };
+  const done = (msg, act) => { show(false); clearQuick(); toast(msg, 3800, act); render(); };
   if (!hasToken() || !navigator.onLine) {
     enqueue(ev);
     done(navigator.onLine ? 'Salvato sul telefono: accedi e tocca "Riprova ora"' : 'Sei offline: salvato in "Da sincronizzare"');
     return;
   }
-  btn.disabled = true; btn.replaceChildren(h('span', {cls: 'spin'}), 'Salvo…');
+  b.disabled = true; b.replaceChildren(...[h('span', {cls: 'spin'}), direct ? '' : 'Salvo…'].filter(Boolean));
   try {
-    await gapi('?sendUpdates=' + ev.sendUpdates, {method: 'POST', body: JSON.stringify(ev.body)});
-    done('Aggiunto al calendario' + (ev.body.attendees ? ' · invito inviato' : ''));
+    const made = await insertEv(ev);
+    b.disabled = false; if (!direct) b.replaceChildren(icon('check'), 'Salva');
+    done('Aggiunto · ' + what + (ev.body.attendees ? ' · invito inviato' : ''), made && made.id ? {l: 'Annulla', fn: () => undo(made.id, ev)} : null);
     load();
   } catch (err) {
-    if (err.auth || isNetErr(err)) { enqueue(ev); done(err.auth ? 'Accesso scaduto: salvato in "Da sincronizzare"' : 'Rete assente: salvato in "Da sincronizzare"'); }
-    else { btn.disabled = false; btn.replaceChildren(icon('check'), 'Salva'); toast('Google ha rifiutato l\'evento: ' + err.message, 5000); }
+    if (err.auth || isNetErr(err)) { b.disabled = false; if (!direct) b.replaceChildren(icon('check'), 'Salva'); enqueue(ev); done(err.auth ? 'Accesso scaduto: salvato in "Da sincronizzare"' : 'Rete assente: salvato in "Da sincronizzare"'); }
+    else { b.disabled = false; if (direct) updGo(); else b.replaceChildren(icon('check'), 'Salva'); toast('Google ha rifiutato l\'evento: ' + err.message, 5000); }
   }
 }
 
@@ -944,7 +1019,17 @@ function openSettings() {
     if (changedId) { tokenClient = null; mailClient = null; token = null; gtoken = null; LS.del('ag.token'); LS.del('ag.gtoken'); prepareGis(); }
     show(false); render(); toast('Impostazioni salvate');
   }}, icon('check'), 'Salva');
+  const themeRow = () => h('div', {cls: 'chips', role: 'group', 'aria-label': 'Aspetto', id: 'themeRow'}, THEMES.map(o =>
+    h('button', {type: 'button', cls: 'chip', 'aria-pressed': String(settings.theme === o.v), onclick: () => {
+      settings.theme = o.v; LS.set('ag.settings', settings); applyTheme(); $('themeRow').replaceWith(themeRow()); $('themeRow').querySelector('[aria-pressed=true]').focus();
+    }}, o.l)));
+  const qsRow = () => h('div', {cls: 'chips', role: 'group', 'aria-label': 'Tasto della barra', id: 'qsRow'}, [{v: true, l: 'Salva subito'}, {v: false, l: 'Apri la scheda'}].map(o =>
+    h('button', {type: 'button', cls: 'chip', 'aria-pressed': String(settings.quickSave === o.v), onclick: () => {
+      settings.quickSave = o.v; LS.set('ag.settings', settings); updGo(); $('qsRow').replaceWith(qsRow()); $('qsRow').querySelector('[aria-pressed=true]').focus();
+    }}, o.l)));
   shell('Impostazioni', [
+    h('span', {cls: 'lbl', style: 'margin-top:4px'}, 'Aspetto'), themeRow(),
+    h('span', {cls: 'lbl'}, 'Tasto ✓ della barra in basso'), qsRow(),
     h('label', {cls: 'lbl', for: 'sName'}, 'Persona da invitare: nome'), n,
     h('label', {cls: 'lbl', for: 'sEmail'}, 'Email'), e,
     h('div', {cls: 'small'}, 'Dicendo «con <nome>» o «con mia moglie» l\'invito si attiva da solo. Questi dati restano solo su questo telefono.'),
@@ -985,7 +1070,7 @@ function micClick(btn, input, auto) {
   };
   rec.onend = () => {
     setMic(btn, false); rec = null;
-    if (autoGo && heard && micTarget === $('q')) { autoGo = false; quick(); }
+    if (autoGo && heard && micTarget === $('q')) { autoGo = false; quick(true); }
   };
   try { rec.start(); setMic(btn, true); if (navigator.vibrate) navigator.vibrate(15); }
   catch (e) { rec = null; toast('Dettatura non partita: tocca di nuovo il microfono'); }

@@ -3,9 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f3f5f9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b1020" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f5f9" id="themeColor">
+<script>try{document.documentElement.dataset.theme=(JSON.parse(localStorage.getItem('ag.settings')||'{}').theme)||'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
 <meta name="description" content="Agenda personale collegata a Google Calendar">
 <title>Agenda</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -15,14 +14,20 @@
 <link rel="preconnect" href="https://accounts.google.com">
 <link rel="dns-prefetch" href="https://gmail.googleapis.com">
 <style>
-:root{
+:root{color-scheme:light;
   --bg:#f3f5f9;--card:#fff;--card2:#f7f8fb;--text:#0f172a;--muted:#536074;--line:#e2e6ee;
   --pri:#2563eb;--pri-ink:#fff;--pri-soft:#e3ecff;--pri-text:#1d4ed8;
   --red:#d92d20;--red-soft:#fdecea;--dan-ink:#fff;--red-text:#b42318;--toast:#111827;--toast-ink:#fff;--green:#0a7f56;--amber:#b45309;--amber-soft:#fff4e0;
   --shadow:0 1px 2px rgba(15,23,42,.06),0 2px 8px rgba(15,23,42,.05);
   --r:16px;--bar-h:76px;
 }
-@media (prefers-color-scheme:dark){:root{
+:root[data-theme=dark]{color-scheme:dark;
+  --bg:#0b1020;--card:#141a2b;--card2:#1a2236;--text:#e8ecf4;--muted:#a1acbf;--line:#263049;
+  --pri:#5b8cff;--pri-ink:#081022;--pri-soft:#1c2a52;--pri-text:#a9c1ff;
+  --red:#ff7b72;--red-soft:#3b1619;--dan-ink:#2a0707;--red-text:#ff8f87;--toast:#e8ecf4;--toast-ink:#0b1020;--green:#34d399;--amber:#fbbf24;--amber-soft:#33270b;
+  --shadow:0 1px 2px rgba(0,0,0,.4);
+}
+@media (prefers-color-scheme:dark){:root[data-theme=auto]{color-scheme:dark;
   --bg:#0b1020;--card:#141a2b;--card2:#1a2236;--text:#e8ecf4;--muted:#a1acbf;--line:#263049;
   --pri:#5b8cff;--pri-ink:#081022;--pri-soft:#1c2a52;--pri-text:#a9c1ff;
   --red:#ff7b72;--red-soft:#3b1619;--dan-ink:#2a0707;--red-text:#ff8f87;--toast:#e8ecf4;--toast-ink:#0b1020;--green:#34d399;--amber:#fbbf24;--amber-soft:#33270b;
@@ -108,9 +113,10 @@ header{display:flex;align-items:center;gap:10px;padding:6px 0 12px}
 
 .bar{position:fixed;left:0;right:0;bottom:0;z-index:5;background:linear-gradient(to bottom,transparent,var(--bg) 22%);padding:16px 10px calc(10px + env(safe-area-inset-bottom))}
 .barbox{max-width:600px;margin:0 auto;background:var(--card);border-radius:24px;box-shadow:0 8px 30px rgba(15,23,42,.18);border:1px solid var(--line);overflow:hidden}
-.preview{display:none;align-items:center;gap:6px;padding:9px 16px 0;font-size:13.5px;color:var(--pri-text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.preview{display:none;align-items:center;gap:6px;padding:6px 12px 0 16px;font-size:13.5px;color:var(--pri-text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .preview.on{display:flex}
-.preview span{overflow:hidden;text-overflow:ellipsis}
+.preview span{overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.preview .pvEdit{flex:0 0 auto;color:var(--pri-text);font-weight:700;text-decoration:underline;text-underline-offset:3px;min-height:32px;padding:0 4px}
 .barin{display:flex;gap:8px;align-items:center;padding:6px}
 .barin input{flex:1;border:0;background:transparent;color:var(--text);font-size:17px;padding:12px 10px;min-width:0}
 .barin input::placeholder{color:var(--muted)}
@@ -179,6 +185,9 @@ details.more>div{padding-bottom:14px}
 .info li{margin:4px 0}
 .toast{position:fixed;left:50%;bottom:calc(var(--bar-h) + 34px + env(safe-area-inset-bottom));transform:translate(-50%,10px);background:var(--toast);color:var(--toast-ink);padding:11px 16px;border-radius:12px;font-size:15px;z-index:20;opacity:0;transition:opacity .2s,transform .2s;max-width:92vw;text-align:center;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.act{display:flex;align-items:center;gap:10px;text-align:left;pointer-events:auto;padding:6px 6px 6px 16px;width:min(92vw,480px)}
+.toast.act span{flex:1;min-width:0}
+.toast .tact{color:var(--toast-ink);font-weight:700;text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 12px;border-radius:10px}
 body.lock .toast{bottom:auto;top:calc(14px + env(safe-area-inset-top))}
 .spin{display:inline-block;width:18px;height:18px;border:2.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:r .7s linear infinite}
 @keyframes r{to{transform:rotate(360deg)}}

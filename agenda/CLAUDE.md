@@ -24,7 +24,9 @@ Interfaccia semplicissima e veloce: inserimento rapido scritto o vocale in itali
 - **Alta priorità** = titolo con prefisso `[ALTA] ` **e** `colorId` `"11"` (rosso). In lettura un evento è "alta" **solo** se il titolo inizia con `[ALTA]`: il colore rosso da solo non basta (decisione di Antonio, 9/12/2026). In scrittura si mettono entrambi, così il recap email delle 7:30 li trova comunque (la sua logica non è stata verificata).
 - **Promemoria predefiniti**: popup a 60, 120, 1440, 2880, 10080 minuti (1 h, 2 h, 1 g, 2 g, 1 sett.). **Massimo 5** (limite di Google Calendar). `reminders.useDefault = false`.
 - Fuso orario fisso `Europe/Rome`; date/ore inviate come ora locale + `timeZone`.
-- Senza orario: evento alle 9:00 di 15 minuti.
+- **Senza orario: evento "Giornata"** (`start.date`/`end.date`), mai alle 9:00 (decisione di Antonio, 10/12/2026). Promemoria alle 9:00: `-540` = il giorno stesso, `900` = il giorno prima, `2340` = 2 giorni prima, `9540` = 1 settimana prima (stessi valori che Google Calendar usa per gli eventi Giornata; se Google rifiutasse i minuti negativi, `insertEv` riprova senza).
+- **Barra rapida**: scrivendo, il tasto diventa ✓ e salva subito; l'anteprima ha "Modifica" per aprire la scheda. La voce apre sempre la scheda. Dopo ogni salvataggio c'è "Annulla" per qualche secondo (cancella l'evento appena creato). Si può tornare alla scheda da ⚙︎ ("Apri la scheda").
+- **Aspetto**: chiaro (bianco) di base per scelta di Antonio; in ⚙︎ anche Scuro o Come il telefono (`data-theme` su `<html>`).
 - Ricorrenza: `RRULE:FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`.
 - Invito: con invitati `sendUpdates=all`, altrimenti `none`. "con mia moglie" o "con <nome impostato>" attiva l'invito.
 - Tocco su un evento = scheda Dettagli (Apri in Google Calendar, Duplica, Elimina). Eliminazione sempre a doppio tocco; per gli eventi ricorrenti si sceglie "Solo questa" o "Tutta la serie". `sendUpdates=all`.
