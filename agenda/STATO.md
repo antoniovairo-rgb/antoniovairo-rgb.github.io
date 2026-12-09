@@ -5,13 +5,13 @@ Ramo `agenda`; GitHub Pages serve solo `main` (si pubblica dopo l'OK di Antonio)
 ## Fatto
 - `index.html`: struttura e stile (mobile, tema scuro, barra rapida in basso, scheda di conferma). Esempi senza nomi personali.
 - `manifest.webmanifest`: app installabile, scorciatoie "Nuovo" (`?new=1`) e "Voce" (`?voice=1`).
-- `sw.js`: avvio istantaneo dalla cache e aggiornamento in background (stale-while-revalidate), cache `agenda-v9`.
+- `sw.js`: avvio istantaneo dalla cache e aggiornamento in background (stale-while-revalidate), cache `agenda-v10`.
 - `config.js`: `clientId` OAuth di Google (vuoto: l'app lo chiede alla prima apertura).
 - Icone: `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`.
 - `app.js`: accesso Google (GIS token client, scope `calendar.events`), lista prossimi 30 giorni con filtri Oggi / 7 giorni / Priorità, inserimento, eliminazione a doppio tocco (singola o intera serie), interpretazione frasi in italiano, dettatura Web Speech `it-IT`, scheda di conferma, promemoria predefiniti, alta priorità `[ALTA]` + colorId 11, invito opzionale configurabile, "Rifai al volo", coda offline + `.ics`, pulsante Installa, registrazione `sw.js`.
 - Grafica e usabilità (9/12 sera): icone SVG, anteprima mentre scrivi, scheda corta con Salva sempre visibile e "Altre opzioni" richiudibili, scheda Dettagli con Duplica/Elimina, striscia Installa, avviso nuova versione. Solo Android.
 - "Da email" (9/12 notte): busta in alto, elenco delle email di conferma degli ultimi 60 giorni o ricerca libera, tocco = scheda precompilata (data, ora, durata, luogo). Permesso `gmail.readonly` chiesto solo lì.
-- 10/12 notte, dopo la prima prova di Antonio: impegni senza orario come "Giornata" con promemoria alle 9, interfaccia bianca (tema in ⚙︎), tasto ✓ che salva subito con "Annulla", lettura email corretta su conferme vere.
+- 10/12 notte, dopo la prima prova di Antonio: impegni senza orario come "Giornata" con promemoria alle 9, interfaccia bianca (tema in ⚙︎), tasto ✓ che salva subito con "Annulla", lettura email corretta su conferme vere, "Modifica" nei Dettagli.
 - Test: `tests/parse.test.js` (13) e `tests/email.test.js` (10), tutti verdi.
 
 ## Da fare

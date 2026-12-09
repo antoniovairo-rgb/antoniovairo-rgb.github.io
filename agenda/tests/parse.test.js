@@ -96,12 +96,12 @@ test('senza orario: evento "Giornata" con promemoria alle 9', () => {
   const ev = buildEvent(Object.assign(P('dopodomani pagare bollo'), {rem: DEF_REM.slice()}), {});
   assert.deepEqual(ev.body.start, {date: '2026-12-11'});
   assert.deepEqual(ev.body.end, {date: '2026-12-12'});
-  // giorno stesso 9:00, giorno prima 9:00, 2 giorni prima 9:00, 1 settimana prima 9:00
-  assert.deepEqual(ev.body.reminders.overrides.map(r => r.minutes), [-540, 900, 2340, 9540]);
-  assert.deepEqual(dayRem([0, 60, 4320]), [-540, 3780]);
+  // sera prima 20:00, giorno prima 9:00, 2 giorni prima 9:00, 1 settimana prima 9:00 (mai minuti negativi)
+  assert.deepEqual(ev.body.reminders.overrides.map(r => r.minutes), [240, 900, 2340, 9540]);
+  assert.deepEqual(dayRem([0, 60, 4320]), [240, 3780]);
   const end = buildEvent({title: 'Fine mese', date: '2026-12-31', time: '', rem: []}, {});
   assert.deepEqual(end.body.end, {date: '2027-01-01'});
   const ics = buildIcs([{id: 'g', ...ev}], new Date(Date.UTC(2026, 11, 9)));
   assert.match(ics, /DTSTART;VALUE=DATE:20261211\r\nDTEND;VALUE=DATE:20261212/);
-  assert.match(ics, /TRIGGER:PT540M/); assert.match(ics, /TRIGGER:-PT900M/);
+  assert.match(ics, /TRIGGER:-PT240M/); assert.match(ics, /TRIGGER:-PT900M/);
 });

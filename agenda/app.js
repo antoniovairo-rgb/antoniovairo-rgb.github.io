@@ -18,7 +18,7 @@ const MAX_REM = 5;
 const DEF_REM = [60, 120, 1440, 2880, 10080];
 const REM = [{m:0,l:"All'ora"},{m:60,l:'1 ora'},{m:120,l:'2 ore'},{m:1440,l:'1 giorno'},{m:2880,l:'2 giorni'},{m:4320,l:'3 giorni'},{m:10080,l:'1 settimana'}];
 const REP = [{v:'',l:'Una volta'},{v:'DAILY',l:'Ogni giorno'},{v:'WEEKLY',l:'Ogni settimana'},{v:'MONTHLY',l:'Ogni mese'},{v:'YEARLY',l:'Ogni anno'}];
-const REM_DAY = [{m:0,l:'Il giorno stesso'},{m:1440,l:'1 giorno prima'},{m:2880,l:'2 giorni prima'},{m:4320,l:'3 giorni prima'},{m:10080,l:'1 settimana prima'}];
+const REM_DAY = [{m:0,l:'La sera prima, 20:00'},{m:1440,l:'Il giorno prima, 9:00'},{m:2880,l:'2 giorni prima, 9:00'},{m:4320,l:'3 giorni prima, 9:00'},{m:10080,l:'1 settimana prima, 9:00'}];
 const DUR = [{m:15,l:'15 min'},{m:30,l:'30 min'},{m:60,l:'1 ora'},{m:120,l:'2 ore'},{m:240,l:'4 ore'}];
 
 const pad = n => String(n).padStart(2, '0');
@@ -138,13 +138,15 @@ function parsePhrase(text, opts = {}) {
 }
 
 /**
- * Promemoria per gli eventi "Giornata". Google li conta dalla mezzanotte d'inizio:
- * -540 = il giorno stesso alle 9:00, 900 = il giorno prima alle 9:00 (stessi valori che usa Google Calendar).
- * Le scelte sotto il giorno (all'ora, 1 ora, 2 ore) diventano "il giorno stesso alle 9".
+ * Promemoria per gli eventi "Giornata". Google li conta dalla mezzanotte d'inizio e non accetta
+ * valori negativi via API (-540 "il giorno stesso alle 9" diventa 0, cioè mezzanotte: verificato il 10/12/2026).
+ * Quindi: scelte sotto il giorno → 240 = la sera prima alle 20:00; N giorni prima → alle 9:00 (900 = il giorno prima alle 9).
  */
 function dayRem(rem) {
-  return [...new Set(rem.map(m => m < 1440 ? -540 : m - 1440 + 900))].sort((a, b) => a - b).slice(0, MAX_REM);
+  return [...new Set(rem.map(m => m < 1440 ? 240 : m - 1440 + 900))].sort((a, b) => a - b).slice(0, MAX_REM);
 }
+/** Inverso di dayRem, per modificare un evento Giornata già esistente. */
+const undayRem = ov => [...new Set(ov.map(x => x < 900 ? 0 : x - 900 + 1440))];
 
 /**
  * Trasforma la scheda compilata nel corpo per Calendar API events.insert.
@@ -700,7 +702,8 @@ function openDetail(e) {
   if (e.rec) rows.push(h('div', {}, icon('rep'), h('span', {}, 'Evento ricorrente')));
   if (e.guests) rows.push(h('div', {}, icon('users'), h('span', {}, e.guests === 1 ? '1 invitato' : e.guests + ' invitati')));
   const acts = h('div', {cls: 'acts'});
-  const base = () => acts.replaceChildren(
+  const editBtn = h('button', {cls: 'btn pri', onclick: () => openEdit(e, editBtn)}, icon('edit'), 'Modifica');
+  const base = () => acts.replaceChildren(editBtn,
     e.link ? h('a', {cls: 'btn sec', href: e.link, target: '_blank', rel: 'noopener'}, icon('ext'), 'Apri in Google Calendar') : null,
     h('button', {cls: 'btn sec', onclick: () => duplicate(e)}, icon('copy'), 'Duplica'),
     h('button', {cls: 'btn dan-o', onclick: confirmDel}, icon('trash'), 'Elimina'));
@@ -731,6 +734,66 @@ function openDetail(e) {
   shell('Dettagli', [
     h('div', {cls: 'sum'}, h('div', {cls: 's1'}, e.hi ? h('span', {cls: 'badge'}, 'ALTA') : null, e.title)),
     h('div', {cls: 'dl'}, rows), acts]);
+}
+/* ---------- Modifica di un evento esistente ---------- */
+// Si legge l'evento intero e lo si riscrive (events.update): così non si perde nulla di ciò che l'app non mostra.
+async function openEdit(e, btn) {
+  if (!hasToken()) { toast('Accedi per modificare'); return; }
+  if (btn) { btn.disabled = true; btn.replaceChildren(h('span', {cls: 'spin'})); }
+  let full;
+  try { full = await gapi('/' + encodeURIComponent(e.id)); }
+  catch (err) {
+    if (btn) { btn.disabled = false; btn.replaceChildren(icon('edit'), 'Modifica'); }
+    toast(err.auth ? 'Accedi di nuovo, poi riprova' : 'Non riesco ad aprire l\'evento' + (navigator.onLine ? '' : ': sei offline')); return;
+  }
+  const allDay = !!(full.start && full.start.date), sp = (settings.spouseEmail || '').toLowerCase();
+  const ov = full.reminders && full.reminders.useDefault === false ? (full.reminders.overrides || []).map(r => +r.minutes) : DEF_REM.slice();
+  const rule = !e.seriesId && (full.recurrence || []).map(r => (r.match(/^RRULE:FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)$/) || [])[1]).find(Boolean);
+  openSheet({title: e.title, date: e.key, time: allDay ? '' : e.time,
+    dur: allDay ? 60 : Math.max(5, Math.round((e.endMs - new Date(e.start).getTime()) / 60000)),
+    place: full.location || '', notes: full.description || '', prio: e.hi, repeat: rule || '',
+    invite: !!sp && (full.attendees || []).some(a => String(a.email || '').toLowerCase() === sp),
+    rem: allDay ? undayRem(ov) : ov,
+    _edit: {id: e.id, rec: !!(e.seriesId || (full.recurrence && !rule)), orig: full}});
+  requestAnimationFrame(() => { const t = $('sheetTitle'); if (t) t.focus({preventScroll: true}); });
+}
+async function saveEdit(btn) {
+  if (btn.disabled) return;
+  const ed = cur._edit, ev = buildEvent(cur, settings);
+  if (ev.error) { toast(ev.error); return; }
+  if (!hasToken() || !navigator.onLine) { toast(navigator.onLine ? 'Accedi per modificare' : 'Serve la rete per modificare'); return; }
+  const b = ev.body, full = JSON.parse(JSON.stringify(ed.orig));
+  Object.assign(full, {summary: b.summary, start: b.start, end: b.end, reminders: b.reminders});
+  if (b.location) full.location = b.location; else delete full.location;
+  if (b.description) full.description = b.description; else delete full.description;
+  if (cur.prio) full.colorId = HI_COLOR; else if (full.colorId === HI_COLOR) delete full.colorId;
+  if (!ed.rec) { if (cur.repeat) full.recurrence = ['RRULE:FREQ=' + cur.repeat]; else delete full.recurrence; }
+  // Invitati: restano quelli che c'erano; si aggiunge o toglie solo la persona impostata e l'eventuale altro invitato.
+  const low = x => String(x || '').toLowerCase(), sp = low(settings.spouseEmail);
+  let att = (full.attendees || []).slice();
+  if (sp) {
+    const has = att.some(a => low(a.email) === sp);
+    if (cur.invite && !has) att.push({email: settings.spouseEmail, displayName: settings.spouseName || undefined});
+    if (!cur.invite && has) att = att.filter(a => low(a.email) !== sp);
+  }
+  if (cur.other && !att.some(a => low(a.email) === low(cur.other))) att.push({email: cur.other});
+  if (att.length) full.attendees = att; else delete full.attendees;
+  const su = att.some(a => !a.self) || (ed.orig.attendees || []).some(a => !a.self) ? 'all' : 'none';
+  const put = body => gapi('/' + encodeURIComponent(ed.id) + '?sendUpdates=' + su, {method: 'PUT', body: JSON.stringify(body)});
+  const what = describe(cur, {spouseName: inviteName()});
+  btn.disabled = true; btn.replaceChildren(h('span', {cls: 'spin'}), 'Salvo…');
+  try {
+    await put(full);
+    show(false); render();
+    toast('Modificato · ' + what, 3800, {l: 'Annulla', fn: async () => {
+      try { await put(ed.orig); toast('Modifica annullata'); } catch (e) { toast('Non sono riuscito ad annullare la modifica', 4500); }
+      load();
+    }});
+    load();
+  } catch (err) {
+    btn.disabled = false; btn.replaceChildren(icon('check'), 'Salva');
+    toast(err.auth ? 'Accesso scaduto: accedi e riprova' : isNetErr(err) ? 'Rete assente: riprova' : 'Google non ha accettato la modifica: ' + err.message, 5000);
+  }
 }
 function duplicate(e) {
   const dur = e.allDay ? 60 : Math.max(15, Math.round((e.endMs - new Date(e.start).getTime()) / 60000));
@@ -784,13 +847,15 @@ function renderNew() {
     h('summary', {}, icon('chev', true), 'Altre opzioni',
       h('small', {}, [c.repeat ? REP_L[c.repeat] : 'una volta', nRem + ' promemoria', c.place ? 'luogo' : ''].filter(Boolean).join(' · '))),
     h('div', {},
-      h('span', {cls: 'lbl', id: 'lRep'}, 'Si ripete?'), chipRow('rep', 'Ripetizione', REP, o => o.v === c.repeat, o => c.repeat = o.v),
-      h('span', {cls: 'lbl'}, (c.time ? 'Promemoria' : 'Promemoria alle 9:00') + ' (' + nRem + '/' + MAX_REM + ')'),
+      c._edit && c._edit.rec
+        ? h('div', {cls: 'small', style: 'margin-top:14px'}, 'Evento ricorrente: la modifica vale solo per questa volta. Per tutta la serie usa Google Calendar.')
+        : [h('span', {cls: 'lbl', id: 'lRep'}, 'Si ripete?'), chipRow('rep', 'Ripetizione', REP, o => o.v === c.repeat, o => c.repeat = o.v)],
+      h('span', {cls: 'lbl'}, 'Promemoria (' + nRem + '/' + MAX_REM + ')'),
       c.time ? chipRow('rem', 'Promemoria', REM, o => c.rem.includes(o.m), o => {
         if (c.rem.includes(o.m)) c.rem = c.rem.filter(x => x !== o.m);
         else if (c.rem.length >= MAX_REM) toast('Google Calendar accetta al massimo 5 promemoria');
         else c.rem = [...c.rem, o.m];
-      }) : chipRow('remd', 'Promemoria alle 9:00', REM_DAY, o => o.m ? c.rem.includes(o.m) : c.rem.some(x => x < 1440), o => {
+      }) : chipRow('remd', 'Promemoria', REM_DAY, o => o.m ? c.rem.includes(o.m) : c.rem.some(x => x < 1440), o => {
         const on = o.m ? c.rem.includes(o.m) : c.rem.some(x => x < 1440);
         if (on) c.rem = c.rem.filter(x => o.m ? x !== o.m : x >= 1440);
         else if (dayRem(c.rem).length >= MAX_REM) toast('Google Calendar accetta al massimo 5 promemoria');
@@ -823,7 +888,7 @@ function renderNew() {
       })),
     more];
   const isNew = !sheetOpen || !$('saveBtn');
-  if (isNew) shell('Nuovo appuntamento', body, [h('button', {cls: 'btn sec', onclick: () => ml ? mailSheet() : show(false)}, ml ? 'Indietro' : 'Annulla'), saveBtn]);
+  if (isNew) shell(c._edit ? 'Modifica' : 'Nuovo appuntamento', body, [h('button', {cls: 'btn sec', onclick: () => ml ? mailSheet() : show(false)}, ml ? 'Indietro' : 'Annulla'), saveBtn]);
   else {
     $('shBody').replaceChildren(...body.filter(Boolean));
     $('saveBtn').replaceWith(saveBtn);
@@ -846,24 +911,16 @@ async function undo(id, ev) {
   } catch (e) { toast(e.auth ? 'Accesso scaduto: elimina l\'evento dalla lista' : 'Non sono riuscito ad annullare: eliminalo dalla lista', 4500); }
   load();
 }
-// Se Google rifiutasse il promemoria "il giorno stesso alle 9" (minuti negativi), riprova senza.
-async function insertEv(ev) {
-  const post = b => gapi('?sendUpdates=' + ev.sendUpdates, {method: 'POST', body: JSON.stringify(b)});
-  try { return await post(ev.body); }
-  catch (e) {
-    const ov = (ev.body.reminders && ev.body.reminders.overrides) || [];
-    if (e.status !== 400 || !ov.some(r => r.minutes < 0)) throw e;
-    return post(Object.assign({}, ev.body, {reminders: {useDefault: false, overrides: ov.filter(r => r.minutes >= 0)}}));
-  }
-}
+const insertEv = ev => gapi('?sendUpdates=' + ev.sendUpdates, {method: 'POST', body: JSON.stringify(ev.body)});
 // btn = Salva della scheda; null = salvataggio diretto dalla barra (tasto ✓).
 async function save(btn) {
+  if (cur && cur._edit && btn) return saveEdit(btn);
   const b = btn || $('go'), direct = !btn;
   if (b.disabled) return;
   const ev = buildEvent(cur, settings);
   if (ev.error) { if (direct) openSheet(cur); toast(ev.error); return; }
   const what = describe(cur, {spouseName: inviteName()});
-  if (!cur._mail) remember(cur);
+  if (!cur._mail && !cur._edit) remember(cur);
   const done = (msg, act) => { show(false); clearQuick(); toast(msg, 3800, act); render(); };
   if (!hasToken() || !navigator.onLine) {
     enqueue(ev);
