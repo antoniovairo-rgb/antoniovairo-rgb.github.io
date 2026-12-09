@@ -1,0 +1,22 @@
+{
+  "name": "Agenda Appuntamenti",
+  "short_name": "Agenda",
+  "description": "Appuntamenti e attività su Google Calendar, anche a voce, con promemoria e priorità.",
+  "lang": "it",
+  "id": "/agenda/",
+  "start_url": "/agenda/",
+  "scope": "/agenda/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1120",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Nuovo appuntamento", "short_name": "Nuovo", "url": "/agenda/?new=1", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "Detta un appuntamento", "short_name": "Voce", "url": "/agenda/?voice=1", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
+  ]
+}
