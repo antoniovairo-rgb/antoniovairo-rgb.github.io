@@ -5,7 +5,7 @@ Ramo `agenda`; GitHub Pages serve solo `main` (si pubblica dopo l'OK di Antonio)
 ## Fatto
 - `index.html`: struttura e stile (mobile, tema scuro, barra rapida in basso, scheda di conferma). Esempi senza nomi personali.
 - `manifest.webmanifest`: app installabile, scorciatoie "Nuovo" (`?new=1`) e "Voce" (`?voice=1`).
-- `sw.js`: avvio istantaneo dalla cache e aggiornamento in background (stale-while-revalidate), cache `agenda-v16` (stesso numero mostrato nell'app: "v16").
+- `sw.js`: avvio istantaneo dalla cache e aggiornamento in background (stale-while-revalidate), cache `agenda-v17` (stesso numero mostrato nell'app: "v17").
 - `config.js`: `clientId` OAuth di Google (vuoto: l'app lo chiede alla prima apertura).
 - Icone: `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`.
 - `app.js`: accesso Google (GIS token client, scope `calendar.events`), lista prossimi 30 giorni con filtri Oggi / 7 giorni / Priorità, inserimento, eliminazione a doppio tocco (singola o intera serie), interpretazione frasi in italiano, dettatura Web Speech `it-IT`, scheda di conferma, promemoria predefiniti, alta priorità `[ALTA]` + colorId 11, invito opzionale configurabile, "Rifai al volo", coda offline + `.ics`, pulsante Installa, registrazione `sw.js`.
@@ -17,7 +17,8 @@ Ramo `agenda`; GitHub Pages serve solo `main` (si pubblica dopo l'OK di Antonio)
 - 10/12 (v14), dopo la prova di Antonio: ricerca a tutto schermo sopra la tastiera, basta l'inizio della parola, ricerche recenti, tasto Indietro di Android chiude le schede.
 - 10/12 (v15): corretta la lista vuota (sul PC di Antonio) quando in "Da sincronizzare" c'è un evento Giornata; barra in basso allineata alla colonna su schermi larghi.
 - 10/12 (v16), decisione di Antonio: con accesso Google scaduto e rete attiva niente coda silenziosa; ogni scrittura apre subito l'accesso e poi si completa. "Da sincronizzare" solo senza rete.
-- Test: `tests/parse.test.js` (14), `tests/email.test.js` (10), `tests/search.test.js` (2) e `tests/version.test.js` (1), tutti verdi.
+- 10/12 (v17): Modifica su un evento ricorrente chiede "Solo questa volta" o "Tutta la serie".
+- Test: `tests/parse.test.js` (15), `tests/email.test.js` (10), `tests/search.test.js` (2) e `tests/version.test.js` (1), tutti verdi.
 
 ## Da fare
 - Gmail: abilitare la Gmail API nel progetto Google Cloud e provare "Da email" con la posta vera.

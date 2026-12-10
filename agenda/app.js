@@ -7,7 +7,7 @@
 
 /* ================= Costanti e utilità pure ================= */
 // Versione mostrata nell'app: deve coincidere con la cache di sw.js ('agenda-v' + VER), lo controlla un test.
-const VER = '16';
+const VER = '17';
 const TZ = 'Europe/Rome';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -199,6 +199,20 @@ function buildEvent(c, s) {
   return {body, sendUpdates: att.length ? 'all' : 'none'};
 }
 
+/* Modifica di tutta la serie: se sposti il giorno di questa volta, l'intera serie si sposta degli stessi giorni. */
+const dayNum = k => Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10)) / 864e5;
+function shiftKey(masterKey, instKey, newKey) {
+  const d = new Date((dayNum(masterKey) + dayNum(newKey) - dayNum(instKey)) * 864e5);
+  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+}
+/** Regola semplice (FREQ e INTERVAL) che i chip sanno mostrare, altrimenti ''. */
+const simpleRule = rec => ((rec || []).map(r => (r.match(/^RRULE:FREQ=((?:DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=\d+)?)$/) || [])[1]).find(Boolean)) || '';
+/** Regole di Google Calendar (es. BYDAY=TU): se cambia il giorno della settimana, un solo BYDAY segue il nuovo giorno. */
+function moveRule(rec, newKey) {
+  const wd = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][new Date(dayNum(newKey) * 864e5).getUTCDay()];
+  return (rec || []).map(r => /^RRULE:/.test(r) ? r.replace(/(^|;)BYDAY=(SU|MO|TU|WE|TH|FR|SA)(?=;|$)/, '$1BYDAY=' + wd) : r);
+}
+
 /* Ricerca: senza accenti né maiuscole; tutte le parole devono comparire (in qualsiasi ordine). */
 const fold = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function matchTerms(q, text) {
@@ -382,7 +396,7 @@ function parseEmail(mail, opts = {}) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {VER, fold, matchTerms, splitFound, parsePhrase, buildEvent, buildIcs, isHigh, describe, dayRem, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
+  module.exports = {VER, shiftKey, simpleRule, moveRule, fold, matchTerms, splitFound, parsePhrase, buildEvent, buildIcs, isHigh, describe, dayRem, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
 }
 
 /* ================= Da qui in giù: solo browser ================= */
@@ -847,7 +861,14 @@ function openDetail(e, back) {
   if (e.rec) rows.push(h('div', {}, icon('rep'), h('span', {}, 'Evento ricorrente')));
   if (e.guests) rows.push(h('div', {}, icon('users'), h('span', {}, e.guests === 1 ? '1 invitato' : e.guests + ' invitati')));
   const acts = h('div', {cls: 'acts'});
-  const editBtn = h('button', {cls: 'btn pri', onclick: () => openEdit(e, editBtn)}, icon('edit'), 'Modifica');
+  // Ricorrente: si sceglie se modificare solo questa volta o tutta la serie.
+  const editBtn = h('button', {cls: 'btn pri', onclick: () => e.seriesId ? askScope() : openEdit(e, editBtn)}, icon('edit'), 'Modifica');
+  function askScope() {
+    const one = h('button', {cls: 'btn pri', onclick: () => openEdit(e, one, 'one')}, 'Solo questa volta');
+    const all = h('button', {cls: 'btn sec', onclick: () => openEdit(e, all, 'series')}, icon('rep'), 'Tutta la serie');
+    acts.replaceChildren(h('p', {style: 'margin:0;font-weight:600'}, 'Cosa vuoi modificare?'), one, all, h('button', {cls: 'btn sec', onclick: base}, 'Annulla'));
+    one.focus();
+  }
   const base = () => acts.replaceChildren(...[editBtn,
     e.link ? h('a', {cls: 'btn sec', href: e.link, target: '_blank', rel: 'noopener'}, icon('ext'), 'Apri in Google Calendar') : null,
     h('button', {cls: 'btn sec', onclick: () => duplicate(e)}, icon('copy'), 'Duplica'),
@@ -883,15 +904,18 @@ function openDetail(e, back) {
 }
 /* ---------- Modifica di un evento esistente ---------- */
 // Si legge l'evento intero e lo si riscrive (events.update): così non si perde nulla di ciò che l'app non mostra.
-async function openEdit(e, btn) {
-  if (needAuth(() => openEdit(e), 'Serve la rete per modificare')) return;
+// scope: 'one' solo questa volta (istanza), 'series' tutta la serie (evento principale).
+async function openEdit(e, btn, scope) {
+  if (needAuth(() => openEdit(e, null, scope), 'Serve la rete per modificare')) return;
+  const series = scope === 'series' && !!e.seriesId, label = btn ? [...btn.childNodes] : null;
   if (btn) { btn.disabled = true; btn.replaceChildren(h('span', {cls: 'spin'})); }
   let full;
-  try { full = await gapi('/' + encodeURIComponent(e.id)); }
+  try { full = await gapi('/' + encodeURIComponent(series ? e.seriesId : e.id)); }
   catch (err) {
-    if (btn) { btn.disabled = false; btn.replaceChildren(icon('edit'), 'Modifica'); }
-    if (err.auth) authToast(() => openEdit(e)); else toast('Non riesco ad aprire l\'evento' + (navigator.onLine ? '' : ': sei offline')); return;
+    if (btn) { btn.disabled = false; btn.replaceChildren(...label); }
+    if (err.auth) authToast(() => openEdit(e, null, scope)); else toast('Non riesco ad aprire l\'evento' + (navigator.onLine ? '' : ': sei offline')); return;
   }
+  if (series) return openSeries(e, full);
   const allDay = !!(full.start && full.start.date), sp = (settings.spouseEmail || '').toLowerCase();
   const ov = full.reminders && full.reminders.useDefault === false ? (full.reminders.overrides || []).map(r => +r.minutes) : DEF_REM.slice();
   const rule = !e.seriesId && (full.recurrence || []).map(r => (r.match(/^RRULE:FREQ=((?:DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=\d+)?)$/) || [])[1]).find(Boolean);
@@ -903,9 +927,27 @@ async function openEdit(e, btn) {
     _edit: {id: e.id, rec: !!(e.seriesId || (full.recurrence && !rule)), orig: full}});
   requestAnimationFrame(() => { const t = $('sheetTitle'); if (t) t.focus({preventScroll: true}); });
 }
+// Tutta la serie: si modifica l'evento principale. Data mostrata = questa volta; se la cambi, la serie si sposta.
+function openSeries(e, m) {
+  const allDay = !!(m.start && m.start.date), sp = (settings.spouseEmail || '').toLowerCase();
+  const ms = allDay ? new Date(m.start.date + 'T00:00:00') : new Date(m.start.dateTime);
+  const me = allDay ? null : new Date((m.end && m.end.dateTime) || ms.getTime() + 3600e3);
+  const ov = m.reminders && m.reminders.useDefault === false ? (m.reminders.overrides || []).map(r => +r.minutes) : DEF_REM.slice();
+  const rule = simpleRule(m.recurrence), sum = String(m.summary || '');
+  openSheet({title: sum.replace(/^\s*\[ALTA\]\s*/i, '') || e.title, date: e.key, time: allDay ? '' : romeTime(ms),
+    dur: allDay ? 60 : Math.max(5, Math.round((me - ms) / 60000)),
+    place: m.location || '', notes: m.description || '', prio: isHigh(sum), repeat: rule,
+    invite: !!sp && (m.attendees || []).some(a => String(a.email || '').toLowerCase() === sp),
+    rem: allDay ? undayRem(ov) : ov,
+    _edit: {id: m.id, rec: false, series: true, keepRule: !rule, instKey: e.key, masterKey: allDay ? m.start.date : romeKey(ms), orig: m}});
+  requestAnimationFrame(() => { const t = $('sheetTitle'); if (t) t.focus({preventScroll: true}); });
+}
 async function saveEdit(btn) {
   if (btn.disabled) return;
-  const ed = cur._edit, ev = buildEvent(cur, settings);
+  const ed = cur._edit;
+  // Serie: la data di partenza si sposta degli stessi giorni di cui hai spostato questa volta.
+  const newKey = ed.series ? shiftKey(ed.masterKey, ed.instKey, cur.date) : cur.date;
+  const ev = buildEvent(Object.assign({}, cur, {date: newKey}), settings);
   if (ev.error) { toast(ev.error); return; }
   if (needAuth(() => saveEdit(btn), 'Serve la rete per modificare')) return;
   if (!navigator.onLine) { toast('Serve la rete per modificare'); return; }
@@ -914,7 +956,9 @@ async function saveEdit(btn) {
   if (b.location) full.location = b.location; else delete full.location;
   if (b.description) full.description = b.description; else delete full.description;
   if (cur.prio) full.colorId = HI_COLOR; else if (full.colorId === HI_COLOR) delete full.colorId;
-  if (!ed.rec) { if (cur.repeat) full.recurrence = ['RRULE:FREQ=' + cur.repeat]; else delete full.recurrence; }
+  if (ed.series && ed.keepRule) full.recurrence = moveRule(full.recurrence, newKey);
+  else if (ed.series) full.recurrence = ['RRULE:FREQ=' + (cur.repeat || ed.orig.recurrence && simpleRule(ed.orig.recurrence) || 'DAILY')];
+  else if (!ed.rec) { if (cur.repeat) full.recurrence = ['RRULE:FREQ=' + cur.repeat]; else delete full.recurrence; }
   // Invitati: restano quelli che c'erano; si aggiunge o toglie solo la persona impostata e l'eventuale altro invitato.
   const low = x => String(x || '').toLowerCase(), sp = low(settings.spouseEmail);
   let att = (full.attendees || []).slice();
@@ -932,7 +976,7 @@ async function saveEdit(btn) {
   try {
     await put(full);
     show(false); render();
-    toast('Modificato · ' + what, 3800, {l: 'Annulla', fn: async () => {
+    toast((ed.series ? 'Serie modificata · ' : 'Modificato · ') + what, 3800, {l: 'Annulla', fn: async () => {
       try { await put(ed.orig); toast('Modifica annullata'); } catch (e) { toast('Non sono riuscito ad annullare la modifica', 4500); }
       load();
     }});
@@ -993,11 +1037,14 @@ function renderNew() {
   const invName = inviteName(), nRem = c.time ? c.rem.length : dayRem(c.rem).length;
   const more = h('details', {cls: 'more', open: c._more},
     h('summary', {}, icon('chev', true), 'Altre opzioni',
-      h('small', {}, [c.repeat ? repL(c.repeat) : 'una volta', nRem + ' promemoria', c.place ? 'luogo' : ''].filter(Boolean).join(' · '))),
+      h('small', {}, [c._edit && c._edit.rec ? 'solo questa volta' : c._edit && c._edit.series && c._edit.keepRule ? 'ricorrente' : c.repeat ? repL(c.repeat) : 'una volta', nRem + ' promemoria', c.place ? 'luogo' : ''].filter(Boolean).join(' · '))),
     h('div', {},
       c._edit && c._edit.rec
-        ? h('div', {cls: 'small', style: 'margin-top:14px'}, 'Evento ricorrente: la modifica vale solo per questa volta. Per tutta la serie usa Google Calendar.')
-        : [h('span', {cls: 'lbl', id: 'lRep'}, 'Si ripete?'), chipRow('rep', 'Ripetizione', REP.some(o => o.v === c.repeat) ? REP : [...REP, {v: c.repeat, l: repL(c.repeat).replace(/^o/, 'O')}], o => o.v === c.repeat, o => c.repeat = o.v)],
+        ? h('div', {cls: 'small', style: 'margin-top:14px'}, 'Modifichi solo questa volta. Per tutte: Dettagli → Modifica → Tutta la serie.')
+        : c._edit && c._edit.series && c._edit.keepRule
+          ? h('div', {cls: 'small', style: 'margin-top:14px'}, 'La ripetizione resta quella impostata in Google Calendar.')
+          : (() => { const reps = REP.filter(o => !(c._edit && c._edit.series && !o.v));   // una serie non diventa "una volta": per fermarla, Elimina → tutta la serie
+              return [h('span', {cls: 'lbl', id: 'lRep'}, 'Si ripete?'), chipRow('rep', 'Ripetizione', reps.some(o => o.v === c.repeat) ? reps : [...reps, {v: c.repeat, l: repL(c.repeat).replace(/^o/, 'O')}], o => o.v === c.repeat, o => c.repeat = o.v)]; })(),
       h('span', {cls: 'lbl'}, 'Promemoria (' + nRem + '/' + MAX_REM + ')'),
       c.time ? chipRow('rem', 'Promemoria', REM, o => c.rem.includes(o.m), o => {
         if (c.rem.includes(o.m)) c.rem = c.rem.filter(x => x !== o.m);
@@ -1020,6 +1067,7 @@ function renderNew() {
       !ml.found ? 'Nell\'email non ho trovato la data: sceglila tu.'
         : ml.past ? 'La data dell\'email è già passata: controllala.'
         : 'Dati presi dall\'email: controllali prima di salvare.')) : null,
+    c._edit && c._edit.series ? h('div', {cls: 'banner upd'}, icon('rep'), h('span', {}, 'Modifichi tutta la serie: vale per tutte le volte. Se cambi il giorno, si sposta tutta la serie.')) : null,
     h('div', {cls: 'sum', 'aria-live': 'polite'}, h('div', {cls: 's1'}), h('div', {cls: 's2'})),
     h('label', {cls: 'lbl', for: 'fTitle'}, 'Cosa'), h('div', {cls: 'inrow'}, ti, mic2),
     h('span', {cls: 'lbl'}, 'Quando'),
@@ -1036,7 +1084,7 @@ function renderNew() {
       })),
     more];
   const isNew = !sheetOpen || !$('saveBtn');
-  if (isNew) shell(c._edit ? 'Modifica' : 'Nuovo appuntamento', body, [h('button', {cls: 'btn sec', onclick: () => ml ? mailSheet() : show(false)}, ml ? 'Indietro' : 'Annulla'), saveBtn]);
+  if (isNew) shell(c._edit ? (c._edit.series ? 'Modifica tutta la serie' : 'Modifica') : 'Nuovo appuntamento', body, [h('button', {cls: 'btn sec', onclick: () => ml ? mailSheet() : show(false)}, ml ? 'Indietro' : 'Annulla'), saveBtn]);
   else {
     $('shBody').replaceChildren(...body.filter(Boolean));
     $('saveBtn').replaceWith(saveBtn);

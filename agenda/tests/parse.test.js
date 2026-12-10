@@ -123,3 +123,15 @@ test('ripetizione ogni 2/3 giorni, giorni alterni, ogni 2 settimane', () => {
   assert.deepEqual(ev.body.recurrence, ['RRULE:FREQ=DAILY;INTERVAL=2']);
   assert.match(buildIcs([{id: 'r', ...ev}], new Date(Date.UTC(2026, 11, 9))), /\r\nRRULE:FREQ=DAILY;INTERVAL=2\r\n/);
 });
+
+test('modifica di tutta la serie: spostamento e regole', () => {
+  const {shiftKey, simpleRule, moveRule} = require('../app.js');
+  assert.equal(shiftKey('2026-01-06', '2026-12-22', '2026-12-22'), '2026-01-06');
+  assert.equal(shiftKey('2026-01-06', '2026-12-22', '2026-12-23'), '2026-01-07');
+  assert.equal(shiftKey('2026-03-28', '2026-12-22', '2026-12-20'), '2026-03-26');
+  assert.equal(simpleRule(['RRULE:FREQ=DAILY;INTERVAL=2']), 'DAILY;INTERVAL=2');
+  assert.equal(simpleRule(['RRULE:FREQ=WEEKLY;BYDAY=TU']), '');
+  assert.deepEqual(moveRule(['RRULE:FREQ=WEEKLY;BYDAY=TU'], '2026-12-23'), ['RRULE:FREQ=WEEKLY;BYDAY=WE']);
+  assert.deepEqual(moveRule(['RRULE:FREQ=WEEKLY;BYDAY=MO,WE'], '2026-12-23'), ['RRULE:FREQ=WEEKLY;BYDAY=MO,WE']);
+  assert.deepEqual(moveRule(['EXDATE:20261229', 'RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20270101'], '2026-12-24'), ['EXDATE:20261229', 'RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20270101']);
+});
