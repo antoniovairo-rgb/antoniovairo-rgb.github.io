@@ -31,7 +31,10 @@ Interfaccia semplicissima e veloce: inserimento rapido scritto o vocale in itali
 - Invito: con invitati `sendUpdates=all`, altrimenti `none`. "con mia moglie" o "con <nome impostato>" attiva l'invito.
 - Tocco su un evento = scheda Dettagli (Modifica, Apri in Google Calendar, Duplica, Elimina). **Modifica** legge l'evento intero e lo riscrive con `events.update` (PUT), tenendo gli invitati esistenti; per gli eventi ricorrenti cambia solo quella volta; dopo il salvataggio "Annulla" rimette l'evento com'era. Eliminazione sempre a doppio tocco; per gli eventi ricorrenti si sceglie "Solo questa" o "Tutta la serie". `sendUpdates=all`.
 - **Da email**: busta in alto → elenco delle conferme recenti (Gmail, sola lettura) → tocco = scheda precompilata con titolo, data, ora, luogo e nota "Da email: …". Le email si leggono al momento e non si salvano (né `localStorage` né cache).
-- Chiavi `localStorage`: `ag.settings`, `ag.token`, `ag.gtoken`, `ag.gmailOk`, `ag.queue`, `ag.tpl`, `ag.cache`, `ag.instHide`.
+- **Fatto** (scelta di Antonio: elimina): cerchio a sinistra di ogni riga. L'eliminazione parte dopo 6 s o quando l'app va in background; fino ad allora "Annulla" la rimette senza chiamate. Evento singolo: `DELETE` con `sendUpdates=none`. Istanza di una ripetizione: GET dell'istanza e PUT con `status: "cancelled"` (guida Google "Recurring events"), così la serie continua. In attesa in `ag.done`, riprovate all'avvio, al ritorno della rete e al cambio di visibilità.
+- **In ritardo**: in cima, eventi finiti nei 3 giorni precedenti (`LATE_DAYS`, scelta di Antonio: "massimo 2 o 3 giorni") e organizzati da lui (`organizer.self`, Google lo manda solo se true). Oltre 4 si vedono le prime 3 + "Mostra tutte".
+- **Versione**: `VER` in `app.js` = numero della cache di `sw.js` (`agenda-v` + VER); `tests/version.test.js` controlla che coincidano. Si alzano insieme a ogni rilascio.
+- Chiavi `localStorage`: `ag.settings`, `ag.token`, `ag.gtoken`, `ag.gmailOk`, `ag.queue`, `ag.tpl`, `ag.cache`, `ag.instHide`, `ag.done`.
 - Accessibilità: pulsanti con `aria-pressed` per le scelte, pannello con fuoco gestito ed Esc, `inert` sul resto. Controllo con axe-core: zero violazioni WCAG 2 AA in chiaro e scuro (9/12/2026).
 
 ## Regole
