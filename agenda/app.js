@@ -7,7 +7,7 @@
 
 /* ================= Costanti e utilità pure ================= */
 // Versione mostrata nell'app: deve coincidere con la cache di sw.js ('agenda-v' + VER), lo controlla un test.
-const VER = '15';
+const VER = '16';
 const TZ = 'Europe/Rome';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -471,6 +471,7 @@ function initGis() {
       toast('Collegato a Google Calendar');
       render(); load();
       if (queue.length) retryQueue(true);
+      flushDone();
       const next = pendingAfterLogin; pendingAfterLogin = null; if (next) next();
     },
     error_callback: popupErr
@@ -498,6 +499,16 @@ function login(after) {
   pendingAfterLogin = after || null;
   tokenClient.requestAccessToken({prompt: ''});
 }
+// Scrittura senza accesso valido (scelta di Antonio, 10/12): con la rete attiva niente coda silenziosa.
+// Si apre subito l'accesso a Google e, appena fatto, l'azione riparte da sola. Senza rete: messaggio.
+// Va chiamata direttamente da un tocco (popup). Restituisce true se l'azione deve fermarsi.
+function needAuth(after, offlineMsg) {
+  if (hasToken()) return false;
+  if (!navigator.onLine) { toast(offlineMsg || 'Serve la rete: riprova quando torna'); return true; }
+  login(after); return true;
+}
+// Google ha rifiutato l'accesso a metà operazione (fuori dal tocco): il popup si apre dal pulsante del messaggio.
+const authToast = (after, what) => toast('Accesso a Google scaduto' + (what ? ': ' + what : ''), 8000, {l: 'Accedi', fn: () => login(after)});
 function logout() {
   if (token && token.t && window.google && google.accounts && google.accounts.oauth2) {
     try { google.accounts.oauth2.revoke(token.t, () => {}); } catch (e) {}
@@ -562,7 +573,7 @@ async function load() {
     const gone = new Set(doneQ.map(x => x.id));
     events = items.filter(e => e.status !== 'cancelled' && !gone.has(e.id)).map(norm).filter(Boolean).sort((a, b) => a.start - b.start);
     lastSync = new Date(); banner('');
-    LS.set('ag.cache', {t: Date.now(), events: events.map(e => Object.assign({}, e, {start: e.start.toISOString()}))});
+    saveCache();
   } catch (err) {
     if (err.auth) banner('');
     else if (isNetErr(err) && !navigator.onLine) banner('Sei offline: vedi l\'ultima copia salvata.');
@@ -570,6 +581,8 @@ async function load() {
   }
   loading = false; $('refresh').classList.remove('spinning'); $('list').setAttribute('aria-busy', 'false'); render();
 }
+// Copia della lista per l'avvio istantaneo e per l'uso senza rete.
+function saveCache() { LS.set('ag.cache', {t: lastSync ? lastSync.getTime() : Date.now(), events: events.map(e => Object.assign({}, e, {start: new Date(e.start).toISOString()}))}); }
 function banner(m) { $('banner').replaceChildren(...(m ? [h('div', {cls: 'banner'}, icon('warn'), h('span', {}, m))] : [])); }
 
 /* ---------- Lista ---------- */
@@ -672,7 +685,7 @@ const DONE_MS = 6000, doneT = {};
 let doneQ = LS.get('ag.done', []);
 const saveDoneQ = () => LS.set('ag.done', doneQ);
 function markDone(e, row) {
-  if (!hasToken()) { toast('Accedi a Google per segnarla come fatta'); return; }
+  if (needAuth(() => markDone(e, row), 'Serve la rete per segnarla come fatta')) return;
   if (doneT[e.id]) return;
   row.classList.add('done');
   doneQ = doneQ.filter(x => x.id !== e.id).concat(e.seriesId ? {id: e.id, rec: 1} : {id: e.id}); saveDoneQ();
@@ -684,7 +697,7 @@ function undoDone(e) {
   if (!doneT[e.id]) { toast('Già eliminato da Google Calendar'); return; }
   clearTimeout(doneT[e.id]); delete doneT[e.id];
   doneQ = doneQ.filter(x => x.id !== e.id); saveDoneQ();
-  if (!events.includes(e)) { events.push(e); events.sort((a, b) => a.start - b.start); }
+  if (!events.includes(e)) { events.push(e); events.sort((a, b) => a.start - b.start); saveCache(); }
   render(); toast('Rimesso in agenda');
 }
 async function commitDone(id, e) {
@@ -699,7 +712,8 @@ async function commitDone(id, e) {
   catch (err) {
     if (err.status !== 404 && err.status !== 410) {
       delete doneT[id];
-      if (err.auth || isNetErr(err)) { toast(err.auth ? 'Accedi di nuovo: lo elimino subito dopo' : 'Sei offline: lo elimino appena torna la rete', 4000); return; }
+      if (err.auth) { authToast(flushDone, 'accedi e la tolgo dal calendario'); return; }
+      if (isNetErr(err)) { toast('Sei offline: lo elimino appena torna la rete', 4000); return; }
       doneQ = doneQ.filter(x => x.id !== id); saveDoneQ();
       if (e && !events.includes(e)) { events.push(e); events.sort((a, b) => a.start - b.start); render(); }
       toast('Google non l\'ha eliminato: ' + err.message, 5000); return;
@@ -841,7 +855,7 @@ function openDetail(e, back) {
     back ? h('button', {cls: 'btn sec', onclick: back}, icon('search'), 'Torna alla ricerca') : null].filter(Boolean));
   // Doppia conferma: il primo tocco chiede, il secondo elimina.
   function confirmDel() {
-    if (!hasToken()) { toast('Accedi per eliminare'); return; }
+    if (needAuth(confirmDel, 'Serve la rete per eliminare')) return;
     const btns = e.rec && e.seriesId
       ? [h('button', {cls: 'btn dan', onclick: () => doDelete(e.id, 'Eliminato questo appuntamento')}, 'Elimina solo questo'),
          h('button', {cls: 'btn dan-o', onclick: () => doDelete(e.seriesId, 'Serie eliminata')}, 'Elimina tutta la serie')]
@@ -858,8 +872,8 @@ function openDetail(e, back) {
       show(false); toast(label); render();
     } catch (err) {
       if (err.status === 410) { events = events.filter(x => x !== e); show(false); render(); return; }
-      toast(err.auth ? 'Accedi di nuovo, poi riprova' : 'Eliminazione non riuscita' + (navigator.onLine ? '' : ': sei offline'));
-      base(); if (err.auth) render();
+      base();
+      if (err.auth) authToast(() => doDelete(id, label)); else toast('Eliminazione non riuscita' + (navigator.onLine ? '' : ': sei offline'));
     }
   }
   base();
@@ -870,13 +884,13 @@ function openDetail(e, back) {
 /* ---------- Modifica di un evento esistente ---------- */
 // Si legge l'evento intero e lo si riscrive (events.update): così non si perde nulla di ciò che l'app non mostra.
 async function openEdit(e, btn) {
-  if (!hasToken()) { toast('Accedi per modificare'); return; }
+  if (needAuth(() => openEdit(e), 'Serve la rete per modificare')) return;
   if (btn) { btn.disabled = true; btn.replaceChildren(h('span', {cls: 'spin'})); }
   let full;
   try { full = await gapi('/' + encodeURIComponent(e.id)); }
   catch (err) {
     if (btn) { btn.disabled = false; btn.replaceChildren(icon('edit'), 'Modifica'); }
-    toast(err.auth ? 'Accedi di nuovo, poi riprova' : 'Non riesco ad aprire l\'evento' + (navigator.onLine ? '' : ': sei offline')); return;
+    if (err.auth) authToast(() => openEdit(e)); else toast('Non riesco ad aprire l\'evento' + (navigator.onLine ? '' : ': sei offline')); return;
   }
   const allDay = !!(full.start && full.start.date), sp = (settings.spouseEmail || '').toLowerCase();
   const ov = full.reminders && full.reminders.useDefault === false ? (full.reminders.overrides || []).map(r => +r.minutes) : DEF_REM.slice();
@@ -893,7 +907,8 @@ async function saveEdit(btn) {
   if (btn.disabled) return;
   const ed = cur._edit, ev = buildEvent(cur, settings);
   if (ev.error) { toast(ev.error); return; }
-  if (!hasToken() || !navigator.onLine) { toast(navigator.onLine ? 'Accedi per modificare' : 'Serve la rete per modificare'); return; }
+  if (needAuth(() => saveEdit(btn), 'Serve la rete per modificare')) return;
+  if (!navigator.onLine) { toast('Serve la rete per modificare'); return; }
   const b = ev.body, full = JSON.parse(JSON.stringify(ed.orig));
   Object.assign(full, {summary: b.summary, start: b.start, end: b.end, reminders: b.reminders});
   if (b.location) full.location = b.location; else delete full.location;
@@ -924,7 +939,8 @@ async function saveEdit(btn) {
     load();
   } catch (err) {
     btn.disabled = false; btn.replaceChildren(icon('check'), 'Salva');
-    toast(err.auth ? 'Accesso scaduto: accedi e riprova' : isNetErr(err) ? 'Rete assente: riprova' : 'Google non ha accettato la modifica: ' + err.message, 5000);
+    if (err.auth) authToast(() => saveEdit(btn), 'accedi e salvo la modifica');
+    else toast(isNetErr(err) ? 'Rete assente: riprova' : 'Google non ha accettato la modifica: ' + err.message, 5000);
   }
 }
 function duplicate(e) {
@@ -1040,7 +1056,7 @@ async function undo(id, ev) {
   try {
     await gapi('/' + encodeURIComponent(id) + '?sendUpdates=' + ev.sendUpdates, {method: 'DELETE'});
     toast(ev.body.attendees ? 'Annullato · invito ritirato' : 'Annullato');
-  } catch (e) { toast(e.auth ? 'Accesso scaduto: elimina l\'evento dalla lista' : 'Non sono riuscito ad annullare: eliminalo dalla lista', 4500); }
+  } catch (e) { if (e.auth) { authToast(() => undo(id, ev), 'accedi e annullo'); return; } toast('Non sono riuscito ad annullare: eliminalo dalla lista', 4500); }
   load();
 }
 const insertEv = ev => gapi('?sendUpdates=' + ev.sendUpdates, {method: 'POST', body: JSON.stringify(ev.body)});
@@ -1052,13 +1068,12 @@ async function save(btn) {
   const ev = buildEvent(cur, settings);
   if (ev.error) { if (direct) openSheet(cur); toast(ev.error); return; }
   const what = describe(cur, {spouseName: inviteName()});
-  if (!cur._mail && !cur._edit) remember(cur);
   const done = (msg, act) => { show(false); clearQuick(); toast(msg, 3800, act); render(); };
-  if (!hasToken() || !navigator.onLine) {
-    enqueue(ev);
-    done(navigator.onLine ? 'Salvato sul telefono: accedi e tocca "Riprova ora"' : 'Sei offline: salvato in "Da sincronizzare"');
-    return;
-  }
+  // Solo senza rete si mette in "Da sincronizzare"; con accesso scaduto si accede e poi si salva.
+  if (!navigator.onLine) { if (!cur._mail && !cur._edit) remember(cur); enqueue(ev); done('Sei offline: salvato in "Da sincronizzare"'); return; }
+  const again = cur;
+  if (needAuth(() => { cur = again; save(btn); })) return;
+  if (!cur._mail && !cur._edit) remember(cur);
   b.disabled = true; b.replaceChildren(...[h('span', {cls: 'spin'}), direct ? '' : 'Salvo…'].filter(Boolean));
   try {
     const made = await insertEv(ev);
@@ -1066,7 +1081,10 @@ async function save(btn) {
     done('Aggiunto · ' + what + (ev.body.attendees ? ' · invito inviato' : ''), made && made.id ? {l: 'Annulla', fn: () => undo(made.id, ev)} : null);
     load();
   } catch (err) {
-    if (err.auth || isNetErr(err)) { b.disabled = false; if (!direct) b.replaceChildren(icon('check'), 'Salva'); enqueue(ev); done(err.auth ? 'Accesso scaduto: salvato in "Da sincronizzare"' : 'Rete assente: salvato in "Da sincronizzare"'); }
+    const again = cur;
+    if (err.auth) { b.disabled = false; if (direct) updGo(); else b.replaceChildren(icon('check'), 'Salva'); authToast(() => { cur = again; save(btn); }, 'accedi e salvo'); }
+    else if (err instanceof TypeError || !navigator.onLine) { b.disabled = false; if (!direct) b.replaceChildren(icon('check'), 'Salva'); enqueue(ev); done('Rete assente: salvato in "Da sincronizzare"'); }
+    else if (isNetErr(err)) { b.disabled = false; if (direct) updGo(); else b.replaceChildren(icon('check'), 'Salva'); toast('Google non risponde: riprova tra poco', 5000); }
     else { b.disabled = false; if (direct) updGo(); else b.replaceChildren(icon('check'), 'Salva'); toast('Google ha rifiutato l\'evento: ' + err.message, 5000); }
   }
 }
