@@ -7,7 +7,7 @@
 
 /* ================= Costanti e utilità pure ================= */
 // Versione mostrata nell'app: deve coincidere con la cache di sw.js ('agenda-v' + VER), lo controlla un test.
-const VER = '13';
+const VER = '14';
 const TZ = 'Europe/Rome';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -438,6 +438,8 @@ const cfgId = () => (window.AGENDA_CONFIG && window.AGENDA_CONFIG.clientId) || '
 const clientId = () => cfgId() || settings.clientId || '';
 let templates = LS.get('ag.tpl', []), queue = LS.get('ag.queue', []);
 let events = [], filter = 'all', loading = false, lastSync = null;
+// Ricerca: indice del calendario (±1 anno, serie come una riga) e prossima volta delle serie trovate.
+let findIdx = null, idxP = null, nextOf = {};
 const inviteName = () => settings.spouseName || (settings.spouseEmail ? settings.spouseEmail.split('@')[0] : '');
 
 /* ---------- Accesso Google (Google Identity Services, token model) ---------- */
@@ -511,6 +513,7 @@ function logout() {
 /* ---------- Calendar API ---------- */
 async function gapi(path, opts = {}) {
   if (!hasToken()) { const e = new Error('auth'); e.auth = true; throw e; }
+  if (opts.method && opts.method !== 'GET') { findIdx = null; nextOf = {}; }
   const r = await fetch(API + path, Object.assign({}, opts, {headers: {Authorization: 'Bearer ' + token.t, 'Content-Type': 'application/json'}}));
   if (r.status === 401) { token = null; LS.del('ag.token'); const e = new Error('auth'); e.auth = true; throw e; }
   if (!r.ok) {
@@ -649,7 +652,7 @@ function evRow(e, now, mode) {
       h('small', {}, (yr ? y : d.toLocaleDateString('it-IT', {weekday: 'short'})) + ' · ' + (e.allDay ? 'Giornata' : e.time))]; };
   const row = h('div', {cls: 'ev' + (e.hi ? ' hi' : '') + (late ? ' late' : find ? ' find' + (e.endMs < now ? ' past' : '') : e.endMs < now ? ' past' : '')},
     find ? null : h('button', {cls: 'ck', 'aria-label': 'Fatto: ' + e.title, onclick: () => markDone(e, row)}, h('span', {cls: 'ring'}, icon('check', true))),
-    h('button', {cls: 'evb', onclick: () => find ? openDetail(e, openFind) : openDetail(e)},
+    h('button', {cls: 'evb', onclick: () => { if (find) { rememberFind(); openDetail(e, openFind); } else openDetail(e); }},
       h('span', {cls: 't'}, find ? findDay() : late ? [h('b', {}, lateDay()), h('small', {}, e.allDay ? 'Giornata' : e.time)]
         : e.allDay ? h('small', {}, 'Giornata') : [h('b', {}, e.time), h('small', {}, e.end)]),
       h('span', {cls: 'b'},
@@ -791,18 +794,25 @@ function clearQuick() { $('q').value = ''; preview(); }
 
 /* ---------- Pannello (scheda dal basso) ---------- */
 let sheetOpen = false, lastFocus = null;
-function shell(title, body, foot) {
+// opt.full: schermo intero con opt.head al posto del titolo (ricerca); opt.focus: elemento da attivare all'apertura.
+function shell(title, body, foot, opt = {}) {
+  $('sheet').classList.toggle('full', !!opt.full);
   $('sheet').replaceChildren(...[
-    h('div', {cls: 'sh-head'}, h('h2', {id: 'sheetTitle', tabindex: '-1'}, title),
-      h('button', {cls: 'x', 'aria-label': 'Chiudi', onclick: () => show(false)}, icon('x'))),
+    opt.head
+      ? h('div', {cls: 'sh-head'}, h('h2', {id: 'sheetTitle', cls: 'sr', tabindex: '-1'}, title), opt.head)
+      : h('div', {cls: 'sh-head'}, h('h2', {id: 'sheetTitle', tabindex: '-1'}, title),
+          h('button', {cls: 'x', 'aria-label': 'Chiudi', onclick: () => show(false)}, icon('x'))),
     h('div', {cls: 'sh-body', id: 'shBody'}, body),
     foot ? h('div', {cls: 'sh-foot'}, foot) : null].filter(Boolean));
-  if (!sheetOpen) {
-    lastFocus = document.activeElement; show(true);
-    requestAnimationFrame(() => { const t = $('sheetTitle'); if (t) t.focus({preventScroll: true}); });
-  }
+  const target = () => opt.focus || $('sheetTitle');
+  if (!sheetOpen) { lastFocus = document.activeElement; show(true); }
+  requestAnimationFrame(() => { const t = target(); if (t && document.contains(t)) t.focus({preventScroll: true}); });
 }
-function show(on) {
+// Il tasto Indietro di Android chiude la scheda aperta invece di uscire dall'app.
+let ignorePop = false;
+function show(on, fromPop) {
+  if (on && !sheetOpen) { try { history.pushState({sheet: 1}, ''); } catch (e) {} }
+  if (!on && sheetOpen && !fromPop && history.state && history.state.sheet) { ignorePop = true; try { history.back(); } catch (e) { ignorePop = false; } }
   sheetOpen = on;
   $('sheet').classList.toggle('open', on); $('scrim').classList.toggle('open', on);
   document.body.classList.toggle('lock', on);
@@ -810,6 +820,7 @@ function show(on) {
   if (!on) { stopMic(); if (lastFocus && lastFocus.focus && document.contains(lastFocus)) lastFocus.focus({preventScroll: true}); }
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOpen) show(false); });
+window.addEventListener('popstate', () => { if (ignorePop) { ignorePop = false; return; } if (sheetOpen) show(false, true); });
 
 /* ---------- Dettaglio evento ---------- */
 // back: se arrivi dalla ricerca, un tasto riporta ai risultati.
@@ -1083,20 +1094,48 @@ async function gmail(path) {
   if (r.status === 403 && /accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(why)) e.off = true;
   throw e;
 }
-/* ---------- Ricerca veloce ---------- */
-// Mentre scrivi: subito nella lista già caricata (3 giorni indietro, 30 avanti), poi in tutto il calendario
-// da un anno fa a un anno avanti con il parametro q di events.list (titolo, note, luogo, invitati).
+/* ---------- Ricerca veloce (schermo intero, risultati sopra la tastiera) ---------- */
+// Tre fonti, mostrate man mano: 1) la lista già caricata (subito, anche offline); 2) un indice del calendario
+// da un anno fa a un anno avanti (singleEvents=false: le serie sono una riga; confronto su titolo e luogo,
+// basta l'inizio della parola: Google con q cerca solo parole intere, verificato il 10/12); 3) Google con q
+// (parole intere anche in note e invitati). Per le serie trovate si chiede a Google la prossima volta.
 let findQ = '', findSeq = 0, findT;
+const IDX_TTL = 600000, IDX_FIELDS = 'items(id,status,summary,start,end,colorId,location,recurrence,recurringEventId,htmlLink,organizer(self),attendees(email,self)),nextPageToken';
+const findRange = () => ({timeMin: addDays(day0(new Date()), -365).toISOString(), timeMax: addDays(day0(new Date()), 366).toISOString()});
+function loadIdx() {
+  if (findIdx && Date.now() - findIdx.t < IDX_TTL) return Promise.resolve(findIdx);
+  if (!idxP) idxP = (async () => {
+    let items = [], pageToken = '';
+    do {
+      const p = new URLSearchParams(Object.assign(findRange(), {singleEvents: 'false', maxResults: '2500', timeZone: TZ, fields: IDX_FIELDS}));
+      if (pageToken) p.set('pageToken', pageToken);
+      const r = await gapi('?' + p);
+      items = items.concat(r.items || []); pageToken = r.nextPageToken || '';
+    } while (pageToken && items.length < 10000);
+    findIdx = {t: Date.now(), items}; return findIdx;
+  })().finally(() => { idxP = null; });
+  return idxP;
+}
+// Prossima volta di una serie (null se finita). Una chiamata per serie, poi resta in memoria.
+async function nextInstance(id) {
+  if (id in nextOf) return nextOf[id];
+  const p = new URLSearchParams({timeMin: new Date().toISOString(), maxResults: '1', timeZone: TZ, fields: 'items(id,status,summary,start,end,colorId,location,recurringEventId,htmlLink,organizer(self),attendees(email,self))'});
+  const r = await gapi('/' + encodeURIComponent(id) + '/instances?' + p);
+  return (nextOf[id] = ((r.items || []).map(norm).filter(Boolean)[0]) || null);
+}
+const recentFind = () => LS.get('ag.findRecent', []);
+function rememberFind() {
+  const q = findQ.trim(); if (q.length < 2) return;
+  LS.set('ag.findRecent', [q, ...recentFind().filter(x => fold(x) !== fold(q))].slice(0, 6));
+}
 function openFind() {
-  const q = h('input', {cls: 'in', id: 'fQ', type: 'search', value: findQ, placeholder: 'Cerca: dentista, bollo, cena…', enterkeyhint: 'search', autocomplete: 'off'});
-  const form = h('form', {cls: 'inrow', role: 'search'},
-    h('label', {cls: 'sr', for: 'fQ'}, 'Cerca eventi e attività'), q,
-    h('button', {cls: 'sq', type: 'submit', 'aria-label': 'Cerca'}, icon('search')));
-  form.onsubmit = ev => { ev.preventDefault(); q.blur(); findQ = q.value.trim(); runFind(0); };
-  q.oninput = () => { findQ = q.value.trim(); runFind(450); };
-  shell('Cerca', [form, h('div', {cls: 'small', id: 'fHint'}), h('div', {id: 'fList', 'aria-live': 'polite'})],
-    [h('button', {cls: 'btn sec', style: 'flex:1', onclick: () => show(false)}, 'Chiudi')]);
-  setTimeout(() => { if (document.contains(q)) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 60);
+  const q = h('input', {cls: 'in', id: 'fQ', type: 'search', value: findQ, placeholder: 'Cerca un evento o un\'attività', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false'});
+  const head = h('form', {cls: 'fhead', role: 'search'},
+    h('button', {cls: 'x', type: 'button', 'aria-label': 'Chiudi la ricerca', onclick: () => show(false)}, icon('back')),
+    h('label', {cls: 'sr', for: 'fQ'}, 'Cerca eventi e attività'), q);
+  head.onsubmit = ev => { ev.preventDefault(); q.blur(); findQ = q.value.trim(); rememberFind(); runFind(0); };
+  q.oninput = () => { findQ = q.value.trim(); runFind(350); };
+  shell('Cerca', [h('div', {cls: 'fstat', id: 'fHint', 'aria-live': 'polite'}), h('div', {id: 'fList'})], null, {full: true, head, focus: q});
   runFind(0);
 }
 function findRows(found, nowMs) {
@@ -1105,33 +1144,52 @@ function findRows(found, nowMs) {
   if (found.past.length) out.push(h('h2', {cls: 'dayh'}, 'Già passati'), ...found.past.map(e => evRow(e, nowMs, 'find')));
   return out;
 }
+function findHome(box, hint) {
+  const rec = recentFind();
+  hint.textContent = '';
+  box.replaceChildren(rec.length
+    ? h('div', {}, h('span', {cls: 'lbl', id: 'fRecL'}, 'Ricerche recenti'),
+        h('div', {cls: 'chips', role: 'group', 'aria-labelledby': 'fRecL'}, rec.map(t => h('button', {cls: 'chip', onclick: () => { const q = $('fQ'); q.value = t; findQ = t; runFind(0); }}, icon('search', true), t))))
+    : h('div', {cls: 'small ftip'}, 'Scrivi una parola del titolo o del luogo: basta l\'inizio, per esempio «denti» o «bollo».'));
+}
 function runFind(wait) {
   const box = $('fList'), hint = $('fHint'); if (!box) return;
   const my = ++findSeq, qq = findQ, nowMs = Date.now(), gone = new Set(doneQ.map(x => x.id));
   clearTimeout(findT);
-  if (qq.length < 2) { hint.textContent = 'Scrivi almeno 2 lettere: titolo, luogo o note.'; box.replaceChildren(); return; }
-  const local = events.filter(e => !gone.has(e.id) && matchTerms(qq, e.title + ' ' + e.place));
-  const paint = (list, msg) => {
-    const f = splitFound(list, nowMs), rows = findRows(f, nowMs);
-    box.replaceChildren(...(rows.length ? rows : [h('div', {cls: 'empty'}, h('b', {}, 'Nessun risultato'), 'Prova con un\'altra parola.')]));
-    hint.textContent = msg;
+  if (qq.length < 2) { findHome(box, hint); return; }
+  const pool = new Map(), add = list => list.forEach(e => { if (e && !gone.has(e.id) && !pool.has(e.id)) pool.set(e.id, e); });
+  let pending = 0, failed = false;
+  const live = () => my === findSeq && document.contains(box);
+  const paint = () => {
+    if (!live()) return;
+    const rows = findRows(splitFound([...pool.values()], nowMs), nowMs);
+    if (rows.length) box.replaceChildren(...[...rows, pending ? null : h('div', {cls: 'small ftip'}, !online ? 'Solo nei prossimi 30 giorni.' : failed ? 'Google non ha risposto: risultati solo in parte.' : 'Cercato da un anno fa a un anno avanti.')].filter(Boolean));
+    else box.replaceChildren(pending ? h('div', {cls: 'skel'}) : h('div', {cls: 'empty'}, h('b', {}, 'Nessun risultato per «' + qq + '»'), !online ? 'Senza rete cerco solo nei prossimi 30 giorni.' : failed ? 'Google non ha risposto: riprova tra poco.' : 'Prova con un\'altra parola.'));
+    hint.replaceChildren(...(pending ? [h('span', {cls: 'spin'}), ' Cerco in tutto il calendario…'] : []));
   };
-  if (!hasToken() || !navigator.onLine) { paint(local, (hasToken() ? 'Sei offline: ' : 'Accedi per cercare in tutto il calendario. ') + 'risultati dai prossimi 30 giorni.'); return; }
-  paint(local, 'Cerco in tutto il calendario…');
-  findT = setTimeout(async () => {
-    box.setAttribute('aria-busy', 'true');
-    try {
-      const st = addDays(day0(new Date()), -365), en = addDays(day0(new Date()), 366);
-      const p = new URLSearchParams({q: qq, timeMin: st.toISOString(), timeMax: en.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250', timeZone: TZ, fields: FIELDS});
-      const r = await gapi('?' + p);
-      if (my !== findSeq || !document.contains(box)) return;
-      const got = (r.items || []).filter(e => e.status !== 'cancelled' && !gone.has(e.id)).map(norm).filter(Boolean);
-      const ids = new Set(got.map(e => e.id));
-      paint(got.concat(local.filter(e => !ids.has(e.id))), 'Da un anno fa a un anno avanti. Tocca per aprire.');
-    } catch (err) {
-      if (my === findSeq && document.contains(box)) hint.textContent = err.auth ? 'Accesso scaduto: risultati dai prossimi 30 giorni.' : 'Google non risponde: risultati dai prossimi 30 giorni.';
-    } finally { box.setAttribute('aria-busy', 'false'); }
-  }, wait);
+  const online = hasToken() && navigator.onLine;
+  add(events.filter(e => matchTerms(qq, e.title + ' ' + e.place)));
+  if (!online) { paint(); if (!hasToken()) hint.textContent = 'Accedi a Google per cercare in tutto il calendario.'; return; }
+  const job = f => { pending++; return f().catch(() => { failed = true; }).finally(() => { pending--; paint(); }); };
+  job(async () => {
+    const idx = await loadIdx(); if (!live()) return;
+    const masters = [];
+    for (const it of idx.items) {
+      if (it.status === 'cancelled' || !matchTerms(qq, (it.summary || '') + ' ' + (it.location || ''))) continue;
+      if (it.recurrence) masters.push(it.id); else add([norm(it)]);
+    }
+    paint();
+    await Promise.all(masters.slice(0, 12).map(id => nextInstance(id).then(e => add([e])).catch(() => {})));
+  });
+  // Parole intere anche nelle note e negli invitati (dopo una breve pausa nella digitazione).
+  if (/[a-zà-ú]{3,}/i.test(qq)) {
+    pending++;
+    findT = setTimeout(() => { pending--; if (!live()) return; job(async () => {
+      const p = new URLSearchParams(Object.assign(findRange(), {q: qq, singleEvents: 'true', orderBy: 'startTime', maxResults: '250', timeZone: TZ, fields: FIELDS}));
+      const r = await gapi('?' + p); if (live()) add((r.items || []).filter(e => e.status !== 'cancelled').map(norm));
+    }); }, wait);
+  }
+  paint();
 }
 
 function openMail() {

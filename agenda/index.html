@@ -2,7 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#f3f5f9" id="themeColor">
 <script>try{document.documentElement.dataset.theme=(JSON.parse(localStorage.getItem('ag.settings')||'{}').theme)||'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
 <meta name="description" content="Agenda personale collegata a Google Calendar">
@@ -93,6 +93,14 @@ header{display:flex;align-items:center;gap:8px;padding:6px 0 12px}
 .ev.find .evb{padding-left:12px}
 .ev.find .t{flex:0 0 84px}
 #fList .dayh{position:static;background:none;padding-left:2px}
+.sheet.full{top:0;max-height:none;border-radius:0;background:var(--bg)}
+.sheet.full .sh-head{padding:calc(8px + env(safe-area-inset-top)) 12px 8px 6px;background:var(--card);box-shadow:var(--shadow);max-width:none}
+.sheet.full .sh-body{flex:1;padding:4px 14px 24px}
+.fhead{display:flex;align-items:center;gap:4px;width:100%;max-width:600px;margin:0 auto}
+.fhead .in{flex:1;font-size:18px}
+.fstat{color:var(--muted);font-size:14px;min-height:0;display:flex;align-items:center;gap:8px;padding:6px 2px 0}
+.fstat:empty{padding:0}
+.ftip{text-align:center;margin:18px 8px}
 .ev::before{content:"";width:5px;border-radius:0 4px 4px 0;background:var(--pri);flex:0 0 5px}
 .ev.hi::before{background:var(--red)}
 .ev.past .t b,.ev.past .ti{color:var(--muted)}
@@ -234,6 +242,7 @@ body.lock .toast{bottom:auto;top:calc(14px + env(safe-area-inset-top))}
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M14.5 7.5l2 2"/></symbol>
   <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.8 7.2l8.2 6 8.2-6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
 </svg>
 
