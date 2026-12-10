@@ -3,7 +3,7 @@
 // la versione nuova, che si vede dall'apertura successiva (l'app mostra "Aggiorna").
 // I dati di Google Calendar e di Gmail non passano mai di qui.
 // Aumentare CACHE a ogni rilascio: così il service worker nuovo si installa e avvisa la pagina.
-const CACHE = 'agenda-v14';
+const CACHE = 'agenda-v15';
 const SHELL = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

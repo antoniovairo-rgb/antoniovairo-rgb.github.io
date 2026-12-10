@@ -5,7 +5,7 @@ Ramo `agenda`; GitHub Pages serve solo `main` (si pubblica dopo l'OK di Antonio)
 ## Fatto
 - `index.html`: struttura e stile (mobile, tema scuro, barra rapida in basso, scheda di conferma). Esempi senza nomi personali.
 - `manifest.webmanifest`: app installabile, scorciatoie "Nuovo" (`?new=1`) e "Voce" (`?voice=1`).
-- `sw.js`: avvio istantaneo dalla cache e aggiornamento in background (stale-while-revalidate), cache `agenda-v14` (stesso numero mostrato nell'app: "v14").
+- `sw.js`: avvio istantaneo dalla cache e aggiornamento in background (stale-while-revalidate), cache `agenda-v15` (stesso numero mostrato nell'app: "v15").
 - `config.js`: `clientId` OAuth di Google (vuoto: l'app lo chiede alla prima apertura).
 - Icone: `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`.
 - `app.js`: accesso Google (GIS token client, scope `calendar.events`), lista prossimi 30 giorni con filtri Oggi / 7 giorni / Priorità, inserimento, eliminazione a doppio tocco (singola o intera serie), interpretazione frasi in italiano, dettatura Web Speech `it-IT`, scheda di conferma, promemoria predefiniti, alta priorità `[ALTA]` + colorId 11, invito opzionale configurabile, "Rifai al volo", coda offline + `.ics`, pulsante Installa, registrazione `sw.js`.
@@ -15,6 +15,7 @@ Ramo `agenda`; GitHub Pages serve solo `main` (si pubblica dopo l'OK di Antonio)
 - 10/12 mattina: ripetizione ogni 2/3 giorni e ogni 2 settimane; cerchio "Fatto" su ogni attività (la elimina, con Annulla; per le ripetizioni annulla solo quella volta e la serie continua); sezione "In ritardo" (ultimi 3 giorni, solo eventi creati da Antonio); numero di versione in fondo alla lista e in ⚙︎.
 - 10/12 pomeriggio (v13): ricerca veloce (lente in alto) nella lista caricata e in tutto il calendario, da un anno fa a un anno avanti.
 - 10/12 (v14), dopo la prova di Antonio: ricerca a tutto schermo sopra la tastiera, basta l'inizio della parola, ricerche recenti, tasto Indietro di Android chiude le schede.
+- 10/12 (v15): corretta la lista vuota (sul PC di Antonio) quando in "Da sincronizzare" c'è un evento Giornata; barra in basso allineata alla colonna su schermi larghi.
 - Test: `tests/parse.test.js` (14), `tests/email.test.js` (10), `tests/search.test.js` (2) e `tests/version.test.js` (1), tutti verdi.
 
 ## Da fare

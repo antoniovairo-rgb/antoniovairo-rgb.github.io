@@ -7,7 +7,7 @@
 
 /* ================= Costanti e utilità pure ================= */
 // Versione mostrata nell'app: deve coincidere con la cache di sw.js ('agenda-v' + VER), lo controlla un test.
-const VER = '14';
+const VER = '15';
 const TZ = 'Europe/Rome';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -609,7 +609,8 @@ function render() {
     h('b', {}, has ? n : '–'), h('span', {}, l));
   $('stats').hidden = !has;
   $('stats').replaceChildren(seg('all', c.all, '30 giorni'), seg('today', c.today, 'Oggi'), seg('week', c.week, '7 giorni'), seg('hi', c.hi, 'Priorità', 'hot'));
-  renderQueue(); renderTpl();
+  // Un riquadro che non riesce a disegnarsi non deve mai lasciare vuota la lista.
+  [renderQueue, renderTpl].forEach(f => { try { f(); } catch (err) { console.error(err); } });
   const list = c.fut.filter(e => filter === 'all' || (filter === 'today' && e.key === c.tk) || (filter === 'week' && e.key < c.wk) || (filter === 'hi' && e.hi));
   const out = [], late = c.late.filter(e => filter !== 'hi' || e.hi);
   if (late.length) {
@@ -722,10 +723,11 @@ function renderTpl() {
 }
 function renderQueue() {
   if (!queue.length) { $('queueBox').replaceChildren(); return; }
-  const when = s => s.slice(8, 10) + '/' + s.slice(5, 7) + ' ' + s.slice(11, 16);
+  // Gli eventi "Giornata" hanno start.date (senza ora): prima qui l'app si fermava e la lista restava vuota.
+  const when = st => { const s = (st && (st.dateTime || st.date)) || ''; return s.slice(8, 10) + '/' + s.slice(5, 7) + (st && st.dateTime ? ' ' + s.slice(11, 16) : ' · Giornata'); };
   $('queueBox').replaceChildren(h('section', {cls: 'card queue'},
     h('h2', {}, icon('warn'), queue.length === 1 ? '1 appuntamento da sincronizzare' : queue.length + ' appuntamenti da sincronizzare'),
-    h('ul', {}, queue.map(q => h('li', {}, q.body.summary + ' · ' + when(q.body.start.dateTime)))),
+    h('ul', {}, queue.map(q => h('li', {}, ((q.body && q.body.summary) || '(senza titolo)') + ' · ' + when(q.body && q.body.start)))),
     h('div', {cls: 'chips'},
       h('button', {cls: 'chip', 'aria-pressed': 'true', onclick: () => hasToken() ? retryQueue() : login(() => retryQueue())}, 'Riprova ora'),
       h('button', {cls: 'chip', onclick: () => downloadIcs(queue)}, 'Scarica .ics'),
