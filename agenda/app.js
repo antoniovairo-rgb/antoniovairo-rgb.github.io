@@ -17,7 +17,9 @@ const HI_COLOR = '11';
 const MAX_REM = 5;
 const DEF_REM = [60, 120, 1440, 2880, 10080];
 const REM = [{m:0,l:"All'ora"},{m:60,l:'1 ora'},{m:120,l:'2 ore'},{m:1440,l:'1 giorno'},{m:2880,l:'2 giorni'},{m:4320,l:'3 giorni'},{m:10080,l:'1 settimana'}];
-const REP = [{v:'',l:'Una volta'},{v:'DAILY',l:'Ogni giorno'},{v:'WEEKLY',l:'Ogni settimana'},{v:'MONTHLY',l:'Ogni mese'},{v:'YEARLY',l:'Ogni anno'}];
+// Ripetizione: il valore è il pezzo di RRULE dopo "FREQ=" (con INTERVAL per "ogni 2 giorni" e simili).
+const REP = [{v:'',l:'Una volta'},{v:'DAILY',l:'Ogni giorno'},{v:'DAILY;INTERVAL=2',l:'Ogni 2 giorni'},{v:'DAILY;INTERVAL=3',l:'Ogni 3 giorni'},
+  {v:'WEEKLY',l:'Ogni settimana'},{v:'WEEKLY;INTERVAL=2',l:'Ogni 2 settimane'},{v:'MONTHLY',l:'Ogni mese'},{v:'YEARLY',l:'Ogni anno'}];
 const REM_DAY = [{m:0,l:'La sera prima, 20:00'},{m:1440,l:'Il giorno prima, 9:00'},{m:2880,l:'2 giorni prima, 9:00'},{m:4320,l:'3 giorni prima, 9:00'},{m:10080,l:'1 settimana prima, 9:00'}];
 const DUR = [{m:15,l:'15 min'},{m:30,l:'30 min'},{m:60,l:'1 ora'},{m:120,l:'2 ore'},{m:240,l:'4 ore'}];
 
@@ -88,7 +90,14 @@ function parsePhrase(text, opts = {}) {
   else if (cut(rx("per\\s+un['’]?ora"))) o.dur = 60;
 
   // Ricorrenza
-  if (cut(rx('ogni giorno|tutti i giorni|ogni mattina|ogni sera|quotidianamente'))) o.repeat = 'DAILY';
+  const NUM = {due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10, quindici: 15};
+  const UNIT = {giorn: 'DAILY', settiman: 'WEEKLY', mes: 'MONTHLY', ann: 'YEARLY'};
+  if ((m = cut(rx('ogni\\s+(\\d{1,2}|' + Object.keys(NUM).join('|') + ')\\s+(giorn|settiman|mes|ann)[a-z]*')))) {
+    const n = NUM[m[1].toLowerCase()] || +m[1], f = UNIT[m[2].toLowerCase()];
+    if (n >= 1 && f) o.repeat = f + (n > 1 ? ';INTERVAL=' + n : '');
+  }
+  else if (cut(rx('a giorni alterni|un giorno s[iì] e uno no'))) o.repeat = 'DAILY;INTERVAL=2';
+  else if (cut(rx('ogni giorno|tutti i giorni|ogni mattina|ogni sera|quotidianamente'))) o.repeat = 'DAILY';
   else if ((m = cut(rx('(?:ogni|tutti i)\\s+(' + WDRE + ')')))) { o.repeat = 'WEEKLY'; o.date = isoD(nextWd(m[1], true, now)); dateSet = true; }
   else if (cut(rx('ogni settimana|settimanale|settimanalmente'))) o.repeat = 'WEEKLY';
   else if (cut(rx('ogni mese|mensile|mensilmente'))) o.repeat = 'MONTHLY';
@@ -218,6 +227,13 @@ function buildIcs(items, stampDate) {
 
 /** Riassunto leggibile di un appuntamento interpretato (anteprima e scheda). */
 const REP_L = {DAILY: 'ogni giorno', WEEKLY: 'ogni settimana', MONTHLY: 'ogni mese', YEARLY: 'ogni anno'};
+const REP_N = {DAILY: 'giorni', WEEKLY: 'settimane', MONTHLY: 'mesi', YEARLY: 'anni'};
+/** "DAILY;INTERVAL=2" → "ogni 2 giorni". */
+function repL(v) {
+  const m = String(v || '').match(/^(DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=(\d+))?$/);
+  if (!m) return '';
+  return m[2] && +m[2] > 1 ? 'ogni ' + m[2] + ' ' + REP_N[m[1]] : REP_L[m[1]];
+}
 function endTime(o) { const t = toMin(o.time || '09:00') + (o.time ? o.dur : 15); return pad(Math.floor(t / 60) % 24) + ':' + pad(t % 60); }
 function describe(o, opts = {}) {
   const now = opts.now ? new Date(opts.now) : new Date();
@@ -225,7 +241,7 @@ function describe(o, opts = {}) {
   const d = o.date === isoD(now) ? 'oggi' : o.date === isoD(addDays(now, 1)) ? 'domani'
     : new Date(y, m - 1, g).toLocaleDateString('it-IT', {weekday: 'short', day: 'numeric', month: 'short'});
   const parts = [d + (o.time ? ' ' + o.time + '–' + endTime(o) : ', tutto il giorno')];
-  if (o.repeat) parts.push(REP_L[o.repeat]);
+  if (o.repeat) parts.push(repL(o.repeat));
   if (o.prio) parts.push('urgente');
   if (o.invite) parts.push('con ' + (opts.spouseName || 'invito'));
   if (o.place) parts.push(o.place);
@@ -748,7 +764,7 @@ async function openEdit(e, btn) {
   }
   const allDay = !!(full.start && full.start.date), sp = (settings.spouseEmail || '').toLowerCase();
   const ov = full.reminders && full.reminders.useDefault === false ? (full.reminders.overrides || []).map(r => +r.minutes) : DEF_REM.slice();
-  const rule = !e.seriesId && (full.recurrence || []).map(r => (r.match(/^RRULE:FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)$/) || [])[1]).find(Boolean);
+  const rule = !e.seriesId && (full.recurrence || []).map(r => (r.match(/^RRULE:FREQ=((?:DAILY|WEEKLY|MONTHLY|YEARLY)(?:;INTERVAL=\d+)?)$/) || [])[1]).find(Boolean);
   openSheet({title: e.title, date: e.key, time: allDay ? '' : e.time,
     dur: allDay ? 60 : Math.max(5, Math.round((e.endMs - new Date(e.start).getTime()) / 60000)),
     place: full.location || '', notes: full.description || '', prio: e.hi, repeat: rule || '',
@@ -845,11 +861,11 @@ function renderNew() {
   const invName = inviteName(), nRem = c.time ? c.rem.length : dayRem(c.rem).length;
   const more = h('details', {cls: 'more', open: c._more},
     h('summary', {}, icon('chev', true), 'Altre opzioni',
-      h('small', {}, [c.repeat ? REP_L[c.repeat] : 'una volta', nRem + ' promemoria', c.place ? 'luogo' : ''].filter(Boolean).join(' · '))),
+      h('small', {}, [c.repeat ? repL(c.repeat) : 'una volta', nRem + ' promemoria', c.place ? 'luogo' : ''].filter(Boolean).join(' · '))),
     h('div', {},
       c._edit && c._edit.rec
         ? h('div', {cls: 'small', style: 'margin-top:14px'}, 'Evento ricorrente: la modifica vale solo per questa volta. Per tutta la serie usa Google Calendar.')
-        : [h('span', {cls: 'lbl', id: 'lRep'}, 'Si ripete?'), chipRow('rep', 'Ripetizione', REP, o => o.v === c.repeat, o => c.repeat = o.v)],
+        : [h('span', {cls: 'lbl', id: 'lRep'}, 'Si ripete?'), chipRow('rep', 'Ripetizione', REP.some(o => o.v === c.repeat) ? REP : [...REP, {v: c.repeat, l: repL(c.repeat).replace(/^o/, 'O')}], o => o.v === c.repeat, o => c.repeat = o.v)],
       h('span', {cls: 'lbl'}, 'Promemoria (' + nRem + '/' + MAX_REM + ')'),
       c.time ? chipRow('rem', 'Promemoria', REM, o => c.rem.includes(o.m), o => {
         if (c.rem.includes(o.m)) c.rem = c.rem.filter(x => x !== o.m);

@@ -105,3 +105,21 @@ test('senza orario: evento "Giornata" con promemoria alle 9', () => {
   assert.match(ics, /DTSTART;VALUE=DATE:20261211\r\nDTEND;VALUE=DATE:20261212/);
   assert.match(ics, /TRIGGER:-PT240M/); assert.match(ics, /TRIGGER:-PT900M/);
 });
+
+test('ripetizione ogni 2/3 giorni, giorni alterni, ogni 2 settimane', () => {
+  const a = P('ogni 2 giorni alle 8 medicina');
+  assert.equal(a.repeat, 'DAILY;INTERVAL=2'); assert.equal(a.time, '08:00'); assert.equal(a.title, 'Medicina');
+  const b = P('ogni tre giorni annaffiare le piante');
+  assert.equal(b.repeat, 'DAILY;INTERVAL=3'); assert.equal(b.time, ''); assert.equal(b.title, 'Annaffiare le piante');
+  assert.equal(P('a giorni alterni palestra alle 18').repeat, 'DAILY;INTERVAL=2');
+  assert.equal(P('ogni 2 settimane alle 9 pulizie').repeat, 'WEEKLY;INTERVAL=2');
+  assert.equal(P('ogni quindici giorni riunione').repeat, 'DAILY;INTERVAL=15');
+  assert.equal(P('ogni 6 mesi tagliando').repeat, 'MONTHLY;INTERVAL=6');
+  assert.equal(P('ogni giorno alle 20 vitamine').repeat, 'DAILY');
+  assert.equal(P('ogni lunedì alle 17:30 nuoto').repeat, 'WEEKLY');
+  assert.match(describe(b, {now}), /ogni 3 giorni$/);
+  assert.match(describe(P('ogni 2 settimane alle 9 pulizie'), {now}), /ogni 2 settimane$/);
+  const ev = buildEvent(Object.assign(a, {rem: [60]}), {});
+  assert.deepEqual(ev.body.recurrence, ['RRULE:FREQ=DAILY;INTERVAL=2']);
+  assert.match(buildIcs([{id: 'r', ...ev}], new Date(Date.UTC(2026, 11, 9))), /\r\nRRULE:FREQ=DAILY;INTERVAL=2\r\n/);
+});
