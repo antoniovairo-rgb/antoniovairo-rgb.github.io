@@ -46,7 +46,7 @@ a{color:inherit}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 .wrap{max-width:600px;margin:0 auto;padding:calc(8px + env(safe-area-inset-top)) 14px calc(var(--bar-h) + 40px + env(safe-area-inset-bottom))}
-header{display:flex;align-items:center;gap:10px;padding:6px 0 12px}
+header{display:flex;align-items:center;gap:8px;padding:6px 0 12px}
 .logo{width:40px;height:40px;border-radius:12px;background:var(--pri);color:#fff;display:grid;place-items:center;flex:0 0 40px}
 .logo .ic{stroke:#fff}
 .ttl{flex:1;min-width:0}
@@ -56,6 +56,7 @@ header{display:flex;align-items:center;gap:10px;padding:6px 0 12px}
 .hbtn{height:44px;min-width:44px;border-radius:12px;background:var(--card);box-shadow:var(--shadow);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px}
 .hbtn.pri{background:var(--pri);color:var(--pri-ink);font-weight:700;font-size:14px;box-shadow:none}
 .hbtn.spinning .ic{animation:r .8s linear infinite}
+@media (max-width:374px){.hbtn{min-width:40px;padding:0 8px}.logo{display:none}}
 
 .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:var(--card);padding:5px;border-radius:14px;box-shadow:var(--shadow);margin-bottom:12px}
 .seg button{border-radius:10px;padding:7px 4px;text-align:center;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
@@ -89,6 +90,9 @@ header{display:flex;align-items:center;gap:10px;padding:6px 0 12px}
 .ev.done{opacity:.45;transform:translateX(24px)}
 .ev.done .ti{text-decoration:line-through}
 .ev .evb{flex:1;min-width:0;display:flex;gap:12px;align-items:stretch;text-align:left;padding:12px 10px 12px 0;border-radius:0}
+.ev.find .evb{padding-left:12px}
+.ev.find .t{flex:0 0 84px}
+#fList .dayh{position:static;background:none;padding-left:2px}
 .ev::before{content:"";width:5px;border-radius:0 4px 4px 0;background:var(--pri);flex:0 0 5px}
 .ev.hi::before{background:var(--red)}
 .ev.past .t b,.ev.past .ti{color:var(--muted)}
@@ -237,6 +241,7 @@ body.lock .toast{bottom:auto;top:calc(14px + env(safe-area-inset-top))}
   <header>
     <div class="logo" aria-hidden="true"><svg class="ic"><use href="#i-cal"/></svg></div>
     <div class="ttl"><h1>Agenda</h1><div class="sub" id="today"></div></div>
+    <button class="hbtn" id="findBtn" aria-label="Cerca eventi e attività"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
     <button class="hbtn" id="mailBtn" aria-label="Appuntamento da un'email"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg></button>
     <button class="hbtn" id="refresh" aria-label="Aggiorna dal calendario"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
     <button class="hbtn" id="setBtn" aria-label="Impostazioni"><svg class="ic" aria-hidden="true"><use href="#i-set"/></svg></button>

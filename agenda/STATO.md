@@ -5,7 +5,7 @@ Ramo `agenda`; GitHub Pages serve solo `main` (si pubblica dopo l'OK di Antonio)
 ## Fatto
 - `index.html`: struttura e stile (mobile, tema scuro, barra rapida in basso, scheda di conferma). Esempi senza nomi personali.
 - `manifest.webmanifest`: app installabile, scorciatoie "Nuovo" (`?new=1`) e "Voce" (`?voice=1`).
-- `sw.js`: avvio istantaneo dalla cache e aggiornamento in background (stale-while-revalidate), cache `agenda-v12` (stesso numero mostrato nell'app: "v12").
+- `sw.js`: avvio istantaneo dalla cache e aggiornamento in background (stale-while-revalidate), cache `agenda-v13` (stesso numero mostrato nell'app: "v13").
 - `config.js`: `clientId` OAuth di Google (vuoto: l'app lo chiede alla prima apertura).
 - Icone: `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`.
 - `app.js`: accesso Google (GIS token client, scope `calendar.events`), lista prossimi 30 giorni con filtri Oggi / 7 giorni / Priorità, inserimento, eliminazione a doppio tocco (singola o intera serie), interpretazione frasi in italiano, dettatura Web Speech `it-IT`, scheda di conferma, promemoria predefiniti, alta priorità `[ALTA]` + colorId 11, invito opzionale configurabile, "Rifai al volo", coda offline + `.ics`, pulsante Installa, registrazione `sw.js`.
@@ -13,7 +13,8 @@ Ramo `agenda`; GitHub Pages serve solo `main` (si pubblica dopo l'OK di Antonio)
 - "Da email" (9/12 notte): busta in alto, elenco delle email di conferma degli ultimi 60 giorni o ricerca libera, tocco = scheda precompilata (data, ora, durata, luogo). Permesso `gmail.readonly` chiesto solo lì.
 - 10/12 notte, dopo la prima prova di Antonio: impegni senza orario come "Giornata" con promemoria alle 9, interfaccia bianca (tema in ⚙︎), tasto ✓ che salva subito con "Annulla", lettura email corretta su conferme vere, "Modifica" nei Dettagli.
 - 10/12 mattina: ripetizione ogni 2/3 giorni e ogni 2 settimane; cerchio "Fatto" su ogni attività (la elimina, con Annulla; per le ripetizioni annulla solo quella volta e la serie continua); sezione "In ritardo" (ultimi 3 giorni, solo eventi creati da Antonio); numero di versione in fondo alla lista e in ⚙︎.
-- Test: `tests/parse.test.js` (14), `tests/email.test.js` (10) e `tests/version.test.js` (1), tutti verdi.
+- 10/12 pomeriggio (v13): ricerca veloce (lente in alto) nella lista caricata e in tutto il calendario, da un anno fa a un anno avanti.
+- Test: `tests/parse.test.js` (14), `tests/email.test.js` (10), `tests/search.test.js` (2) e `tests/version.test.js` (1), tutti verdi.
 
 ## Da fare
 - Gmail: abilitare la Gmail API nel progetto Google Cloud e provare "Da email" con la posta vera.

@@ -7,7 +7,7 @@
 
 /* ================= Costanti e utilità pure ================= */
 // Versione mostrata nell'app: deve coincidere con la cache di sw.js ('agenda-v' + VER), lo controlla un test.
-const VER = '12';
+const VER = '13';
 const TZ = 'Europe/Rome';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -199,6 +199,28 @@ function buildEvent(c, s) {
   return {body, sendUpdates: att.length ? 'all' : 'none'};
 }
 
+/* Ricerca: senza accenti né maiuscole; tutte le parole devono comparire (in qualsiasi ordine). */
+const fold = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function matchTerms(q, text) {
+  const terms = fold(q).split(/\s+/).filter(Boolean), t = fold(text);
+  return terms.length > 0 && terms.every(w => t.includes(w));
+}
+/** Risultati della ricerca: una sola riga per serie ricorrente (la prossima volta, o l'ultima passata),
+ *  "Prossimi" in ordine di data, "Passati" dal più recente. Elementi: {id, seriesId, start: Date, endMs}. */
+function splitFound(list, nowMs, maxNext = 40, maxPast = 20) {
+  const seen = new Map();
+  for (const e of list) {
+    const k = e.seriesId || e.id, o = seen.get(k), up = e.endMs >= nowMs;
+    if (!o) { seen.set(k, e); continue; }
+    const oUp = o.endMs >= nowMs;
+    if (up && (!oUp || e.start < o.start)) seen.set(k, e);
+    else if (!up && !oUp && e.start > o.start) seen.set(k, e);
+  }
+  const all = [...seen.values()];
+  return {next: all.filter(e => e.endMs >= nowMs).sort((a, b) => a.start - b.start).slice(0, maxNext),
+    past: all.filter(e => e.endMs < nowMs).sort((a, b) => b.start - a.start).slice(0, maxPast)};
+}
+
 /** Alta priorità in lettura: solo il prefisso [ALTA] nel titolo (il colore rosso da solo non basta). */
 const isHigh = summary => /^\s*\[ALTA\]/i.test(String(summary || ''));
 
@@ -360,7 +382,7 @@ function parseEmail(mail, opts = {}) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {VER, parsePhrase, buildEvent, buildIcs, isHigh, describe, dayRem, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
+  module.exports = {VER, fold, matchTerms, splitFound, parsePhrase, buildEvent, buildIcs, isHigh, describe, dayRem, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
 }
 
 /* ================= Da qui in giù: solo browser ================= */
@@ -577,7 +599,7 @@ function renderConnect() {
 }
 function render() {
   const tdl = {weekday: 'long', day: 'numeric', month: 'long'};
-  $('today').textContent = new Date().toLocaleDateString('it-IT', innerWidth < 400 ? Object.assign(tdl, {weekday: 'short'}) : tdl);
+  $('today').textContent = new Date().toLocaleDateString('it-IT', innerWidth < 430 ? {weekday: 'short', day: 'numeric', month: 'short'} : tdl);
   renderConnect();
   const c = counts(), has = lastSync != null;
   const seg = (k, n, l, cls) => h('button', {cls: cls || null, 'aria-pressed': String(filter === k), onclick: () => { filter = k; render(); }},
@@ -589,7 +611,7 @@ function render() {
   const out = [], late = c.late.filter(e => filter !== 'hi' || e.hi);
   if (late.length) {
     const many = late.length > 4 && !lateOpen, now = Date.now();
-    out.push(h('h2', {cls: 'dayh late'}, 'In ritardo · ' + late.length), ...(many ? late.slice(0, 3) : late).map(e => evRow(e, now, true)));
+    out.push(h('h2', {cls: 'dayh late'}, 'In ritardo · ' + late.length), ...(many ? late.slice(0, 3) : late).map(e => evRow(e, now, 'late')));
     if (many) out.push(h('button', {cls: 'more-late', onclick: () => { lateOpen = true; render(); }}, 'Mostra tutte (' + late.length + ')'));
   }
   if (!has && !list.length) {
@@ -612,7 +634,9 @@ function emptyState() {
     h('div', {cls: 'chips'}, ex.map(t => h('button', {cls: 'chip', onclick: () => { const q = $('q'); q.value = t; q.dispatchEvent(new Event('input')); q.focus(); }}, t))));
 }
 let lateOpen = false;
-function evRow(e, now, late) {
+// mode: '' lista normale, 'late' sezione In ritardo, 'find' risultati della ricerca (con data, senza cerchio).
+function evRow(e, now, mode) {
+  const late = mode === 'late', find = mode === 'find';
   const meta = [];
   if (e.place) meta.push(h('span', {cls: 'pl'}, icon('pin', true), e.place));
   if (e.rec) meta.push(h('span', {}, icon('rep', true), 'ricorrente'));
@@ -620,10 +644,13 @@ function evRow(e, now, late) {
   // Cerchio a sinistra = "Fatto" (elimina l'attività); il resto della riga apre i Dettagli.
   const lateDay = () => { const [y, m, g] = e.key.split('-').map(Number), d = new Date(y, m - 1, g);
     return e.key === isoD(addDays(new Date(), -1)) ? 'ieri' : d.toLocaleDateString('it-IT', {weekday: 'short'}) + ' ' + g; };
-  const row = h('div', {cls: 'ev' + (e.hi ? ' hi' : '') + (late ? ' late' : e.endMs < now ? ' past' : '')},
-    h('button', {cls: 'ck', 'aria-label': 'Fatto: ' + e.title, onclick: () => markDone(e, row)}, h('span', {cls: 'ring'}, icon('check', true))),
-    h('button', {cls: 'evb', onclick: () => openDetail(e)},
-      h('span', {cls: 't'}, late ? [h('b', {}, lateDay()), h('small', {}, e.allDay ? 'Giornata' : e.time)]
+  const findDay = () => { const [y, m, g] = e.key.split('-').map(Number), d = new Date(y, m - 1, g), yr = y !== new Date().getFullYear();
+    return [h('b', {}, g + ' ' + d.toLocaleDateString('it-IT', {month: 'short'}).replace('.', '')),
+      h('small', {}, (yr ? y : d.toLocaleDateString('it-IT', {weekday: 'short'})) + ' · ' + (e.allDay ? 'Giornata' : e.time))]; };
+  const row = h('div', {cls: 'ev' + (e.hi ? ' hi' : '') + (late ? ' late' : find ? ' find' + (e.endMs < now ? ' past' : '') : e.endMs < now ? ' past' : '')},
+    find ? null : h('button', {cls: 'ck', 'aria-label': 'Fatto: ' + e.title, onclick: () => markDone(e, row)}, h('span', {cls: 'ring'}, icon('check', true))),
+    h('button', {cls: 'evb', onclick: () => find ? openDetail(e, openFind) : openDetail(e)},
+      h('span', {cls: 't'}, find ? findDay() : late ? [h('b', {}, lateDay()), h('small', {}, e.allDay ? 'Giornata' : e.time)]
         : e.allDay ? h('small', {}, 'Giornata') : [h('b', {}, e.time), h('small', {}, e.end)]),
       h('span', {cls: 'b'},
         h('span', {cls: 'ti'}, e.hi ? h('span', {cls: 'badge'}, 'ALTA') : null, e.title),
@@ -785,7 +812,8 @@ function show(on) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOpen) show(false); });
 
 /* ---------- Dettaglio evento ---------- */
-function openDetail(e) {
+// back: se arrivi dalla ricerca, un tasto riporta ai risultati.
+function openDetail(e, back) {
   const when = dayLabel(e.key) + (e.allDay ? ' · tutto il giorno' : ' · ' + e.time + '–' + e.end);
   const rows = [h('div', {}, icon('clock'), h('span', {}, when))];
   if (e.place) rows.push(h('div', {}, icon('pin'), h('a', {href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(e.place), target: '_blank', rel: 'noopener'}, e.place)));
@@ -793,10 +821,11 @@ function openDetail(e) {
   if (e.guests) rows.push(h('div', {}, icon('users'), h('span', {}, e.guests === 1 ? '1 invitato' : e.guests + ' invitati')));
   const acts = h('div', {cls: 'acts'});
   const editBtn = h('button', {cls: 'btn pri', onclick: () => openEdit(e, editBtn)}, icon('edit'), 'Modifica');
-  const base = () => acts.replaceChildren(editBtn,
+  const base = () => acts.replaceChildren(...[editBtn,
     e.link ? h('a', {cls: 'btn sec', href: e.link, target: '_blank', rel: 'noopener'}, icon('ext'), 'Apri in Google Calendar') : null,
     h('button', {cls: 'btn sec', onclick: () => duplicate(e)}, icon('copy'), 'Duplica'),
-    h('button', {cls: 'btn dan-o', onclick: confirmDel}, icon('trash'), 'Elimina'));
+    h('button', {cls: 'btn dan-o', onclick: confirmDel}, icon('trash'), 'Elimina'),
+    back ? h('button', {cls: 'btn sec', onclick: back}, icon('search'), 'Torna alla ricerca') : null].filter(Boolean));
   // Doppia conferma: il primo tocco chiede, il secondo elimina.
   function confirmDel() {
     if (!hasToken()) { toast('Accedi per eliminare'); return; }
@@ -1054,6 +1083,57 @@ async function gmail(path) {
   if (r.status === 403 && /accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(why)) e.off = true;
   throw e;
 }
+/* ---------- Ricerca veloce ---------- */
+// Mentre scrivi: subito nella lista già caricata (3 giorni indietro, 30 avanti), poi in tutto il calendario
+// da un anno fa a un anno avanti con il parametro q di events.list (titolo, note, luogo, invitati).
+let findQ = '', findSeq = 0, findT;
+function openFind() {
+  const q = h('input', {cls: 'in', id: 'fQ', type: 'search', value: findQ, placeholder: 'Cerca: dentista, bollo, cena…', enterkeyhint: 'search', autocomplete: 'off'});
+  const form = h('form', {cls: 'inrow', role: 'search'},
+    h('label', {cls: 'sr', for: 'fQ'}, 'Cerca eventi e attività'), q,
+    h('button', {cls: 'sq', type: 'submit', 'aria-label': 'Cerca'}, icon('search')));
+  form.onsubmit = ev => { ev.preventDefault(); q.blur(); findQ = q.value.trim(); runFind(0); };
+  q.oninput = () => { findQ = q.value.trim(); runFind(450); };
+  shell('Cerca', [form, h('div', {cls: 'small', id: 'fHint'}), h('div', {id: 'fList', 'aria-live': 'polite'})],
+    [h('button', {cls: 'btn sec', style: 'flex:1', onclick: () => show(false)}, 'Chiudi')]);
+  setTimeout(() => { if (document.contains(q)) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 60);
+  runFind(0);
+}
+function findRows(found, nowMs) {
+  const out = [];
+  if (found.next.length) out.push(h('h2', {cls: 'dayh'}, 'Prossimi'), ...found.next.map(e => evRow(e, nowMs, 'find')));
+  if (found.past.length) out.push(h('h2', {cls: 'dayh'}, 'Già passati'), ...found.past.map(e => evRow(e, nowMs, 'find')));
+  return out;
+}
+function runFind(wait) {
+  const box = $('fList'), hint = $('fHint'); if (!box) return;
+  const my = ++findSeq, qq = findQ, nowMs = Date.now(), gone = new Set(doneQ.map(x => x.id));
+  clearTimeout(findT);
+  if (qq.length < 2) { hint.textContent = 'Scrivi almeno 2 lettere: titolo, luogo o note.'; box.replaceChildren(); return; }
+  const local = events.filter(e => !gone.has(e.id) && matchTerms(qq, e.title + ' ' + e.place));
+  const paint = (list, msg) => {
+    const f = splitFound(list, nowMs), rows = findRows(f, nowMs);
+    box.replaceChildren(...(rows.length ? rows : [h('div', {cls: 'empty'}, h('b', {}, 'Nessun risultato'), 'Prova con un\'altra parola.')]));
+    hint.textContent = msg;
+  };
+  if (!hasToken() || !navigator.onLine) { paint(local, (hasToken() ? 'Sei offline: ' : 'Accedi per cercare in tutto il calendario. ') + 'risultati dai prossimi 30 giorni.'); return; }
+  paint(local, 'Cerco in tutto il calendario…');
+  findT = setTimeout(async () => {
+    box.setAttribute('aria-busy', 'true');
+    try {
+      const st = addDays(day0(new Date()), -365), en = addDays(day0(new Date()), 366);
+      const p = new URLSearchParams({q: qq, timeMin: st.toISOString(), timeMax: en.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250', timeZone: TZ, fields: FIELDS});
+      const r = await gapi('?' + p);
+      if (my !== findSeq || !document.contains(box)) return;
+      const got = (r.items || []).filter(e => e.status !== 'cancelled' && !gone.has(e.id)).map(norm).filter(Boolean);
+      const ids = new Set(got.map(e => e.id));
+      paint(got.concat(local.filter(e => !ids.has(e.id))), 'Da un anno fa a un anno avanti. Tocca per aprire.');
+    } catch (err) {
+      if (my === findSeq && document.contains(box)) hint.textContent = err.auth ? 'Accesso scaduto: risultati dai prossimi 30 giorni.' : 'Google non risponde: risultati dai prossimi 30 giorni.';
+    } finally { box.setAttribute('aria-busy', 'false'); }
+  }, wait);
+}
+
 function openMail() {
   if (hasMail()) return mailSheet();
   if (LS.get('ag.gmailOk', false)) return mailLogin(mailSheet);
@@ -1267,6 +1347,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 $('scrim').onclick = () => show(false);
 $('setBtn').onclick = openSettings;
 $('mailBtn').onclick = openMail;
+$('findBtn').onclick = openFind;
 $('mic').onclick = () => micClick($('mic'), $('q'), true);
 $('qform').onsubmit = e => { e.preventDefault(); quick(); };
 $('q').addEventListener('input', preview);
