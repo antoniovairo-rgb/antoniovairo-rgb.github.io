@@ -349,7 +349,7 @@ function senderName(from) {
   const m = s.match(/^\s*"?([^"<]+?)"?\s*</);
   return (m ? m[1] : s.replace(/@.*/, '')).trim();
 }
-const GENERIC = new RegExp(B1 + '(?:riepilogo|giorno|notifica|accettazione|conferma(?:t[oa])?|confirmation|appointment|booking|reservation|appuntament[oi]|prenotazion[ei]|programmat[oa]|con successo|in attesa di|il tuo|la tua|è stat[oa]|ricevut[oa]|tuo|tua|di|del|della|per|il|la|al|ecco)' + B2, 'gi');
+const GENERIC = new RegExp(B1 + '(?:riepilogo|promemoria|reminder|giorno|notifica|accettazione|conferma(?:t[oa])?|confirmation|appointment|booking|reservation|appuntament[oi]|prenotazion[ei]|programmat[oa]|con successo|in attesa di|il tuo|la tua|è stat[oa]|ricevut[oa]|tuo|tua|di|del|della|per|il|la|al|ecco)' + B2, 'gi');
 /** Titolo breve dall'oggetto; se resta solo testo generico usa il mittente. */
 function titleFrom(subj, sender) {
   let s = String(subj || '')
@@ -357,7 +357,8 @@ function titleFrom(subj, sender) {
     .replace(/\s+[-–]\s+(?:cliente|ordine|order|pratica)\b.*$/i, '')
     .replace(/\b(?:n[°º.]|nr\.?|numero)\s*/gi, ' ')
     .replace(/\b(?=(?:[A-Z-]*\d){4})[A-Z0-9-]{6,}(?:,[A-Z0-9-]+)*\b/gi, ' ');
-  s = s.replace(new RegExp(B1 + '(?:(?:il\\s+)?giorno\\s+)?(?:(?:' + WDRE + ')\\s+)?\\d{1,2}\\s+(?:' + MO.join('|') + ')(?:\\s+\\d{4})?' + B2, 'gi'), ' ')
+  // Date anche abbreviate, come nelle conferme dei ristoranti: "dom, 13 dic".
+  s = s.replace(new RegExp(B1 + '(?:(?:il\\s+)?giorno\\s+)?(?:(?:' + WDRE + '|lun|mar|mer|gio|ven|sab|dom)\\.?,?\\s+)?\\d{1,2}\\s+(?:' + MO.join('|') + '|gen|feb|mar|apr|mag|giu|lug|ago|sett?|ott|nov|dic)\\.?(?:\\s+\\d{4})?' + B2, 'gi'), ' ')
     .replace(/\b(?:il\s+)?\d{1,4}[./-]\d{1,2}(?:[./-]\d{2,4})?\b/g, ' ')
     .replace(/\b(?:alle\s+ore|alle|ore|dalle)\s+\d{1,2}[:.]\d{2}\b|\b\d{1,2}[:.]\d{2}\b/gi, ' ');
   const core = s.replace(GENERIC, ' ').replace(/[!:,;]/g, ' ').replace(/\s+/g, ' ')

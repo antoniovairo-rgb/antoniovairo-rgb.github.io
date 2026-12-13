@@ -18,7 +18,7 @@ Ramo `agenda`; GitHub Pages serve solo `main` (si pubblica dopo l'OK di Antonio)
 - 10/12 (v15): corretta la lista vuota (sul PC di Antonio) quando in "Da sincronizzare" c'è un evento Giornata; barra in basso allineata alla colonna su schermi larghi.
 - 10/12 (v16), decisione di Antonio: con accesso Google scaduto e rete attiva niente coda silenziosa; ogni scrittura apre subito l'accesso e poi si completa. "Da sincronizzare" solo senza rete.
 - 10/12 (v17): Modifica su un evento ricorrente chiede "Solo questa volta" o "Tutta la serie".
-- 13/12 (v18), richieste di Antonio: compleanni e ricorrenze mai in "In ritardo"; doppia conferma su ogni eliminazione (cerchio Fatto → "Sì, elimina"; Dettagli → Elimina → conferma, tutta la serie con una domanda in più) e "Annulla" per qualche secondo anche dai Dettagli.
+- 13/12 (v18), richieste di Antonio: compleanni e ricorrenze mai in "In ritardo"; doppia conferma su ogni eliminazione (cerchio Fatto → "Sì, elimina"; Dettagli → Elimina → conferma, tutta la serie con una domanda in più) e "Annulla" per qualche secondo anche dai Dettagli. "Da email": il titolo non diventa più la data abbreviata ("Dom 13 dic"), si usa il mittente.
 - Test: `tests/parse.test.js` (15), `tests/email.test.js` (10), `tests/search.test.js` (2), `tests/occasion.test.js` (3) e `tests/version.test.js` (1), tutti verdi.
 
 ## Da fare

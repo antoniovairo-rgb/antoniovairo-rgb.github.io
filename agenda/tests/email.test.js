@@ -50,6 +50,11 @@ test('pulizia testo e titoli', () => {
   assert.equal(cleanText('<style>p{}</style><b>Ciao</b>&nbsp;&egrave; <a href="https://x.it">qui</a>'), 'Ciao è qui');
   assert.equal(titleFrom('Conferma appuntamento', 'Officina Esempio'), 'Officina Esempio');
   assert.equal(titleFrom('Il tuo tagliando del 12/01', 'Officina'), 'Tagliando');
+  // date abbreviate delle conferme dei ristoranti (13/12: prima il titolo diventava "Dom 13 dic")
+  assert.equal(titleFrom('Conferma della prenotazione del dom, 13 dic', 'Ristorante Esempio'), 'Ristorante Esempio');
+  assert.equal(titleFrom('Prenotazione confermata per sab, 2 gen 2027', 'Pizzeria Esempio'), 'Pizzeria Esempio');
+  assert.equal(titleFrom('Promemoria: lun, 4 gen alle 20:00', 'Studio Esempio'), 'Studio Esempio');
+  assert.equal(titleFrom('Marmista: appuntamento 3 mar', 'X'), 'Marmista');
 });
 
 test('prenotazione ristorante: titolo senza data, ora dal testo, indirizzo e non la sede legale', () => {
