@@ -7,7 +7,7 @@
 
 /* ================= Costanti e utilità pure ================= */
 // Versione mostrata nell'app: deve coincidere con la cache di sw.js ('agenda-v' + VER), lo controlla un test.
-const VER = '18';
+const VER = '19';
 const TZ = 'Europe/Rome';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -572,7 +572,8 @@ function norm(e) {
   const sum = String(e.summary || '(senza titolo)');
   const link = typeof e.htmlLink === 'string' && e.htmlLink.startsWith('https://') ? e.htmlLink : '';
   return {id: e.id, seriesId: e.recurringEventId || '', key, time, end, endMs: endD.getTime(), allDay, start,
-    title: sum.replace(/^\s*\[ALTA\]\s*/i, ''), hi: isHigh(sum), place: e.location ? String(e.location) : '',
+    // I compleanni dei Contatti arrivano come "Compleanno di X Compleanno": la parola ripetuta in fondo si toglie.
+    title: sum.replace(/^\s*\[ALTA\]\s*/i, '').replace(/^(compleanno\s.+?)\s+compleanno\s*$/i, '$1'), hi: isHigh(sum), place: e.location ? String(e.location) : '',
     rec: !!(e.recurringEventId || e.recurrence), link, guests: (e.attendees || []).filter(a => !a.self).length,
     // organizer.self arriva solo quando è true (Google omette i booleani falsi): senza, l'evento è un invito di altri.
     mine: !!(e.organizer && e.organizer.self), occ: isOccasion(sum, e.eventType)};
@@ -671,12 +672,16 @@ function emptyState() {
     h('div', {cls: 'chips'}, ex.map(t => h('button', {cls: 'chip', onclick: () => { const q = $('q'); q.value = t; q.dispatchEvent(new Event('input')); q.focus(); }}, t))));
 }
 let lateOpen = false;
+const occLabel = t => /anniversar|onomastic|mesiversar/i.test(t) ? 'ricorrenza' : 'compleanno';
 // mode: '' lista normale, 'late' sezione In ritardo, 'find' risultati della ricerca (con data, senza cerchio).
 function evRow(e, now, mode) {
   const late = mode === 'late', find = mode === 'find';
   const meta = [];
   if (e.place) meta.push(h('span', {cls: 'pl'}, icon('pin', true), e.place));
-  if (e.rec) meta.push(h('span', {}, icon('rep', true), 'ricorrente'));
+  // Compleanni e ricorrenze: viola con la torta, al posto di "ricorrente".
+  const occ = !e.hi && (e.occ || isOccasion(e.title));
+  if (occ) meta.push(h('span', {cls: 'occ'}, icon('cake', true), occLabel(e.title)));
+  else if (e.rec) meta.push(h('span', {}, icon('rep', true), 'ricorrente'));
   if (e.guests) meta.push(h('span', {}, icon('users', true), e.guests === 1 ? '1 invitato' : e.guests + ' invitati'));
   // Cerchio a sinistra = "Fatto" (elimina l'attività); il resto della riga apre i Dettagli.
   const lateDay = () => { const [y, m, g] = e.key.split('-').map(Number), d = new Date(y, m - 1, g);
@@ -684,7 +689,7 @@ function evRow(e, now, mode) {
   const findDay = () => { const [y, m, g] = e.key.split('-').map(Number), d = new Date(y, m - 1, g), yr = y !== new Date().getFullYear();
     return [h('b', {}, g + ' ' + d.toLocaleDateString('it-IT', {month: 'short'}).replace('.', '')),
       h('small', {}, (yr ? y : d.toLocaleDateString('it-IT', {weekday: 'short'})) + ' · ' + (e.allDay ? 'Giornata' : e.time))]; };
-  const row = h('div', {cls: 'ev' + (e.hi ? ' hi' : '') + (late ? ' late' : find ? ' find' + (e.endMs < now ? ' past' : '') : e.endMs < now ? ' past' : '')},
+  const row = h('div', {cls: 'ev' + (e.hi ? ' hi' : occ ? ' occ' : '') + (late ? ' late' : find ? ' find' + (e.endMs < now ? ' past' : '') : e.endMs < now ? ' past' : '')},
     find ? null : h('button', {cls: 'ck', 'aria-label': 'Fatto: ' + e.title, 'aria-expanded': 'false', onclick: () => armDone(e, row)}, h('span', {cls: 'ring'}, icon('check', true))),
     h('button', {cls: 'evb', onclick: () => { if (find) { rememberFind(); openDetail(e, openFind); } else openDetail(e); }},
       h('span', {cls: 't'}, find ? findDay() : late ? [h('b', {}, lateDay()), h('small', {}, e.allDay ? 'Giornata' : e.time)]
@@ -909,6 +914,7 @@ function openDetail(e, back) {
   const when = dayLabel(e.key) + (e.allDay ? ' · tutto il giorno' : ' · ' + e.time + '–' + e.end);
   const rows = [h('div', {}, icon('clock'), h('span', {}, when))];
   if (e.place) rows.push(h('div', {}, icon('pin'), h('a', {href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(e.place), target: '_blank', rel: 'noopener'}, e.place)));
+  if (!e.hi && (e.occ || isOccasion(e.title))) { const l = occLabel(e.title); rows.push(h('div', {cls: 'occ'}, icon('cake'), h('span', {}, l[0].toUpperCase() + l.slice(1)))); }
   if (e.rec) rows.push(h('div', {}, icon('rep'), h('span', {}, 'Evento ricorrente')));
   if (e.guests) rows.push(h('div', {}, icon('users'), h('span', {}, e.guests === 1 ? '1 invitato' : e.guests + ' invitati')));
   const acts = h('div', {cls: 'acts'});
