@@ -7,7 +7,7 @@
 
 /* ================= Costanti e utilità pure ================= */
 // Versione mostrata nell'app: deve coincidere con la cache di sw.js ('agenda-v' + VER), lo controlla un test.
-const VER = '17';
+const VER = '18';
 const TZ = 'Europe/Rome';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -237,6 +237,10 @@ function splitFound(list, nowMs, maxNext = 40, maxPast = 20) {
 
 /** Alta priorità in lettura: solo il prefisso [ALTA] nel titolo (il colore rosso da solo non basta). */
 const isHigh = summary => /^\s*\[ALTA\]/i.test(String(summary || ''));
+// Compleanni e ricorrenze: passano e basta, non sono mai "in ritardo" (scelta di Antonio, 13/12).
+// Google li marca con eventType "birthday" (quelli dei Contatti); quelli scritti a mano si riconoscono dal titolo.
+const isOccasion = (summary, type) => String(type || '').toLowerCase() === 'birthday'
+  || /(?:^|[^a-zà-ÿ])(?:compleann|anniversari|onomastic|mesiversari|birthday)/i.test(String(summary || ''));
 
 /** File .iCalendar dalle richieste in coda (orari locali Europe/Rome). */
 function buildIcs(items, stampDate) {
@@ -396,7 +400,7 @@ function parseEmail(mail, opts = {}) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {VER, shiftKey, simpleRule, moveRule, fold, matchTerms, splitFound, parsePhrase, buildEvent, buildIcs, isHigh, describe, dayRem, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
+  module.exports = {VER, shiftKey, simpleRule, moveRule, fold, matchTerms, splitFound, parsePhrase, buildEvent, buildIcs, isHigh, isOccasion, describe, dayRem, parseEmail, cleanText, findDates, titleFrom, DEF_REM, HI_PREFIX, HI_COLOR};
 }
 
 /* ================= Da qui in giù: solo browser ================= */
@@ -549,7 +553,7 @@ async function gapi(path, opts = {}) {
 }
 const isNetErr = e => e instanceof TypeError || (e && e.status >= 500) || (e && e.status === 429);
 // Solo i campi usati: risposta più leggera e più veloce sul telefono.
-const FIELDS = 'items(id,status,summary,start,end,colorId,location,recurringEventId,htmlLink,organizer(self),attendees(email,self)),nextPageToken';
+const FIELDS = 'items(id,status,summary,eventType,start,end,colorId,location,recurringEventId,htmlLink,organizer(self),attendees(email,self)),nextPageToken';
 // "In ritardo": attività dei giorni precedenti non ancora segnate Fatto, al massimo 3 giorni indietro (scelta di Antonio).
 const LATE_DAYS = 3;
 
@@ -570,7 +574,7 @@ function norm(e) {
     title: sum.replace(/^\s*\[ALTA\]\s*/i, ''), hi: isHigh(sum), place: e.location ? String(e.location) : '',
     rec: !!(e.recurringEventId || e.recurrence), link, guests: (e.attendees || []).filter(a => !a.self).length,
     // organizer.self arriva solo quando è true (Google omette i booleani falsi): senza, l'evento è un invito di altri.
-    mine: !!(e.organizer && e.organizer.self)};
+    mine: !!(e.organizer && e.organizer.self), occ: isOccasion(sum, e.eventType)};
 }
 async function load() {
   if (loading || !hasToken()) { render(); return; }
@@ -585,7 +589,7 @@ async function load() {
       items = items.concat(r.items || []); pageToken = r.nextPageToken || '';
     } while (pageToken && items.length < 1000);
     const gone = new Set(doneQ.map(x => x.id));
-    events = items.filter(e => e.status !== 'cancelled' && !gone.has(e.id)).map(norm).filter(Boolean).sort((a, b) => a.start - b.start);
+    events = items.filter(e => e.status !== 'cancelled' && !isGone(gone, e)).map(norm).filter(Boolean).sort((a, b) => a.start - b.start);
     lastSync = new Date(); banner('');
     saveCache();
   } catch (err) {
@@ -608,9 +612,10 @@ function dayLabel(key) {
 }
 function counts() {
   const tk = isoD(new Date()), wk = isoD(addDays(new Date(), 7)), fut = events.filter(e => e.key >= tk);
-  // In ritardo: finite prima di oggi, negli ultimi LATE_DAYS giorni, create da me (non gli inviti di altri).
+  // In ritardo: finite prima di oggi, negli ultimi LATE_DAYS giorni, create da me (non gli inviti di altri),
+  // mai compleanni e ricorrenze (occ manca nelle copie salvate prima della v18: lì vale il titolo).
   const t0 = day0(new Date()).getTime(), from = isoD(addDays(new Date(), -LATE_DAYS));
-  const late = events.filter(e => e.key < tk && e.key >= from && e.endMs <= t0 && e.mine !== false);
+  const late = events.filter(e => e.key < tk && e.key >= from && e.endMs <= t0 && e.mine !== false && !(e.occ || isOccasion(e.title)));
   return {fut, late, tk, wk, all: fut.length, today: fut.filter(e => e.key === tk).length, week: fut.filter(e => e.key < wk).length, hi: fut.filter(e => e.hi).length};
 }
 function renderConnect() {
@@ -679,7 +684,7 @@ function evRow(e, now, mode) {
     return [h('b', {}, g + ' ' + d.toLocaleDateString('it-IT', {month: 'short'}).replace('.', '')),
       h('small', {}, (yr ? y : d.toLocaleDateString('it-IT', {weekday: 'short'})) + ' · ' + (e.allDay ? 'Giornata' : e.time))]; };
   const row = h('div', {cls: 'ev' + (e.hi ? ' hi' : '') + (late ? ' late' : find ? ' find' + (e.endMs < now ? ' past' : '') : e.endMs < now ? ' past' : '')},
-    find ? null : h('button', {cls: 'ck', 'aria-label': 'Fatto: ' + e.title, onclick: () => markDone(e, row)}, h('span', {cls: 'ring'}, icon('check', true))),
+    find ? null : h('button', {cls: 'ck', 'aria-label': 'Fatto: ' + e.title, 'aria-expanded': 'false', onclick: () => armDone(e, row)}, h('span', {cls: 'ring'}, icon('check', true))),
     h('button', {cls: 'evb', onclick: () => { if (find) { rememberFind(); openDetail(e, openFind); } else openDetail(e); }},
       h('span', {cls: 't'}, find ? findDay() : late ? [h('b', {}, lateDay()), h('small', {}, e.allDay ? 'Giornata' : e.time)]
         : e.allDay ? h('small', {}, 'Giornata') : [h('b', {}, e.time), h('small', {}, e.end)]),
@@ -687,59 +692,104 @@ function evRow(e, now, mode) {
         h('span', {cls: 'ti'}, e.hi ? h('span', {cls: 'badge'}, 'ALTA') : null, e.title),
         meta.length ? h('span', {cls: 'me'}, meta) : null),
       h('span', {cls: 'chev'}, icon('chev', true))));
+  if (!find && armId === e.id) armRow(e, row);
   return row;
 }
 
-/* ---------- Fatto: tocco sul cerchio = l'attività viene eliminata (scelta di Antonio, 10/12) ---------- */
+/* ---------- Fatto: cerchio + conferma = l'attività viene eliminata (scelta di Antonio, 10/12) ---------- */
+// Doppia conferma (richiesta di Antonio, 13/12): il cerchio chiede, solo "Sì, elimina" elimina. Il pulsante
+// compare lontano dal cerchio, così un doppio tocco per sbaglio non basta; un secondo tocco sul cerchio = "No".
+const ARM_MS = 8000;
+let armId = '', armT = 0;
+function armDone(e, row) {
+  if (doneT[e.id]) return;
+  const again = armId === e.id;
+  disarm();
+  if (again) return;
+  armId = e.id; armT = setTimeout(disarm, ARM_MS);
+  armRow(e, row, true);
+}
+function armRow(e, row, focus) {
+  const yes = h('button', {cls: 'yes', onclick: () => { disarm(); markDone(e, row); }}, 'Sì, elimina');
+  row.classList.add('arm');
+  row.querySelector('.ck').setAttribute('aria-expanded', 'true');
+  row.append(h('div', {cls: 'arm-bar', role: 'group', 'aria-label': 'Conferma: ' + e.title},
+    h('span', {}, h('b', {}, 'Fatto?'), h('small', {}, e.seriesId ? 'Tolgo solo questa volta' : 'Lo tolgo dal calendario')),
+    yes, h('button', {cls: 'no', onclick: () => { disarm(); const c = row.querySelector('.ck'); if (c && document.contains(c)) c.focus({preventScroll: true}); }}, 'No')));
+  if (focus) yes.focus({preventScroll: true});
+}
+function disarm() {
+  clearTimeout(armT); armId = '';
+  document.querySelectorAll('.ev.arm').forEach(r => {
+    r.classList.remove('arm'); const b = r.querySelector('.arm-bar'); if (b) b.remove();
+    const c = r.querySelector('.ck'); if (c) c.setAttribute('aria-expanded', 'false');
+  });
+}
+
+/* ---------- Eliminazioni con "Annulla" (Fatto e Dettagli) ---------- */
 // L'eliminazione parte dopo DONE_MS o quando l'app va in background: fino ad allora "Annulla" la rimette
-// senza chiamare Google. Per le ripetizioni si annulla solo quella volta e la serie continua: come da guida
-// Google si legge l'istanza e la si riscrive con status "cancelled" (developers.google.com/workspace/calendar/api/guides/recurringevents).
-// Nessun avviso agli invitati (sendUpdates=none). In attesa: ag.done, riprovata all'avvio e al ritorno della rete.
-const DONE_MS = 6000, doneT = {};
+// senza chiamare Google. Voce in attesa (ag.done): {id, rec, su, ser}
+//  rec: una volta di una ripetizione segnata Fatto: come da guida Google si legge l'istanza e la si riscrive con
+//       status "cancelled", la serie continua (developers.google.com/workspace/calendar/api/guides/recurringevents);
+//  su:  avviso agli invitati: 'all' dai Dettagli, altrimenti nessuno (Fatto);
+//  ser: tutta la serie (id = evento principale).
+// Riprovata all'avvio, al ritorno della rete e dopo l'accesso.
+const DONE_MS = 6000, doneT = {}, held = {};
 let doneQ = LS.get('ag.done', []);
 const saveDoneQ = () => LS.set('ag.done', doneQ);
+const isGone = (gone, e) => gone.has(e.id) || (!!e.seriesId && gone.has(e.seriesId)) || (!!e.recurringEventId && gone.has(e.recurringEventId));
+function delLater(item, match, msg, row) {
+  const id = item.id;
+  if (doneT[id]) return;
+  doneQ = doneQ.filter(x => x.id !== id).concat(item); saveDoneQ();
+  held[id] = events.filter(match);
+  const hide = () => { if (doneT[id] && doneT[id] !== 'run') { events = events.filter(x => !match(x)); render(); } };
+  if (row) { row.classList.add('done'); setTimeout(hide, 450); }
+  doneT[id] = setTimeout(() => commitDone(id), DONE_MS);
+  if (!row) hide();
+  toast(msg, DONE_MS, {l: 'Annulla', fn: () => undoDone(id)});
+}
 function markDone(e, row) {
   if (needAuth(() => markDone(e, row), 'Serve la rete per segnarla come fatta')) return;
-  if (doneT[e.id]) return;
-  row.classList.add('done');
-  doneQ = doneQ.filter(x => x.id !== e.id).concat(e.seriesId ? {id: e.id, rec: 1} : {id: e.id}); saveDoneQ();
-  setTimeout(() => { if (doneT[e.id]) { events = events.filter(x => x !== e); render(); } }, 450);
-  doneT[e.id] = setTimeout(() => commitDone(e.id, e), DONE_MS);
-  toast('Fatto · ' + e.title, DONE_MS, {l: 'Annulla', fn: () => undoDone(e)});
+  delLater(e.seriesId ? {id: e.id, rec: 1} : {id: e.id}, x => x.id === e.id, 'Eliminato · ' + e.title, row);
 }
-function undoDone(e) {
-  if (!doneT[e.id]) { toast('Già eliminato da Google Calendar'); return; }
-  clearTimeout(doneT[e.id]); delete doneT[e.id];
-  doneQ = doneQ.filter(x => x.id !== e.id); saveDoneQ();
-  if (!events.includes(e)) { events.push(e); events.sort((a, b) => a.start - b.start); saveCache(); }
-  render(); toast('Rimesso in agenda');
+function restoreHeld(id) {
+  const back = (held[id] || []).filter(x => !events.some(y => y.id === x.id));
+  delete held[id];
+  if (back.length) { events = events.concat(back).sort((a, b) => a.start - b.start); saveCache(); }
+  render();
 }
-async function commitDone(id, e) {
+function undoDone(id) {
+  if (!doneT[id] || doneT[id] === 'run') { toast('Già eliminato da Google Calendar'); return; }
+  clearTimeout(doneT[id]); delete doneT[id];
+  doneQ = doneQ.filter(x => x.id !== id); saveDoneQ();
+  restoreHeld(id); toast('Rimesso in agenda');
+}
+async function commitDone(id) {
   clearTimeout(doneT[id]); doneT[id] = 'run';
-  const path = '/' + encodeURIComponent(id), rec = (e && e.seriesId) || (doneQ.find(x => x.id === id) || {}).rec;
+  const it = doneQ.find(x => x.id === id) || {id}, path = '/' + encodeURIComponent(id), su = it.su === 'all' ? 'all' : 'none';
   try {
-    if (rec) {
+    if (it.rec) {
       const inst = await gapi(path);
-      if (inst.status !== 'cancelled') await gapi(path + '?sendUpdates=none', {method: 'PUT', body: JSON.stringify(Object.assign(inst, {status: 'cancelled'}))});
-    } else await gapi(path + '?sendUpdates=none', {method: 'DELETE'});
+      if (inst.status !== 'cancelled') await gapi(path + '?sendUpdates=' + su, {method: 'PUT', body: JSON.stringify(Object.assign(inst, {status: 'cancelled'}))});
+    } else await gapi(path + '?sendUpdates=' + su, {method: 'DELETE'});
   }
   catch (err) {
     if (err.status !== 404 && err.status !== 410) {
       delete doneT[id];
-      if (err.auth) { authToast(flushDone, 'accedi e la tolgo dal calendario'); return; }
+      if (err.auth) { authToast(flushDone, 'accedi e lo tolgo dal calendario'); return; }
       if (isNetErr(err)) { toast('Sei offline: lo elimino appena torna la rete', 4000); return; }
       doneQ = doneQ.filter(x => x.id !== id); saveDoneQ();
-      if (e && !events.includes(e)) { events.push(e); events.sort((a, b) => a.start - b.start); render(); }
-      toast('Google non l\'ha eliminato: ' + err.message, 5000); return;
+      restoreHeld(id); toast('Google non l\'ha eliminato: ' + err.message, 5000); return;
     }
   }
-  delete doneT[id];
+  delete doneT[id]; delete held[id];
   doneQ = doneQ.filter(x => x.id !== id); saveDoneQ();
 }
 // Elimina subito quelle in attesa (app in background, rete tornata, nuovo avvio).
 function flushDone() {
   if (!hasToken() || !navigator.onLine) return;
-  doneQ.forEach(x => { if (doneT[x.id] !== 'run') commitDone(x.id, events.find(y => y.id === x.id)); });
+  doneQ.forEach(x => { if (doneT[x.id] !== 'run') commitDone(x.id); });
 }
 function renderFresh() { $('fresh').textContent = [loading ? 'Aggiornamento…' : lastSync ? 'Aggiornato alle ' + romeTime(lastSync) : '', 'v' + VER].filter(Boolean).join(' · '); }
 function renderTpl() {
@@ -866,7 +916,7 @@ function openDetail(e, back) {
   function askScope() {
     const one = h('button', {cls: 'btn pri', onclick: () => openEdit(e, one, 'one')}, 'Solo questa volta');
     const all = h('button', {cls: 'btn sec', onclick: () => openEdit(e, all, 'series')}, icon('rep'), 'Tutta la serie');
-    acts.replaceChildren(h('p', {style: 'margin:0;font-weight:600'}, 'Cosa vuoi modificare?'), one, all, h('button', {cls: 'btn sec', onclick: base}, 'Annulla'));
+    acts.replaceChildren(h('p', {cls: 'ask'}, 'Cosa vuoi modificare?'), one, all, h('button', {cls: 'btn sec', onclick: base}, 'Annulla'));
     one.focus();
   }
   const base = () => acts.replaceChildren(...[editBtn,
@@ -874,28 +924,29 @@ function openDetail(e, back) {
     h('button', {cls: 'btn sec', onclick: () => duplicate(e)}, icon('copy'), 'Duplica'),
     h('button', {cls: 'btn dan-o', onclick: confirmDel}, icon('trash'), 'Elimina'),
     back ? h('button', {cls: 'btn sec', onclick: back}, icon('search'), 'Torna alla ricerca') : null].filter(Boolean));
-  // Doppia conferma: il primo tocco chiede, il secondo elimina.
+  // Doppia conferma: "Elimina" chiede, il secondo tocco elimina; tutta la serie chiede ancora una volta.
+  // Dopo, per qualche secondo, "Annulla" rimette tutto senza toccare Google.
+  const warn = e.guests ? ' Gli invitati riceveranno un avviso.' : '';
+  function ask(text, ...btns) {
+    acts.replaceChildren(h('p', {cls: 'ask'}, text), ...btns, h('button', {cls: 'btn sec', onclick: base}, 'Annulla'));
+    acts.querySelector('.btn.dan, .btn.dan-o').focus();
+  }
   function confirmDel() {
     if (needAuth(confirmDel, 'Serve la rete per eliminare')) return;
-    const btns = e.rec && e.seriesId
-      ? [h('button', {cls: 'btn dan', onclick: () => doDelete(e.id, 'Eliminato questo appuntamento')}, 'Elimina solo questo'),
-         h('button', {cls: 'btn dan-o', onclick: () => doDelete(e.seriesId, 'Serie eliminata')}, 'Elimina tutta la serie')]
-      : [h('button', {cls: 'btn dan', onclick: () => doDelete(e.id, 'Eliminato dal calendario')}, 'Sì, elimina')];
-    acts.replaceChildren(h('p', {style: 'margin:0;font-weight:600'}, 'Eliminare da Google Calendar?' + (e.guests ? ' Gli invitati riceveranno un avviso.' : '')),
-      ...btns, h('button', {cls: 'btn sec', onclick: base}, 'Annulla'));
-    acts.querySelector('.btn.dan').focus();
+    if (e.seriesId) ask('Si ripete: cosa vuoi eliminare?' + warn,
+      h('button', {cls: 'btn dan', onclick: () => delNow(false)}, 'Solo questa volta'),
+      h('button', {cls: 'btn dan-o', onclick: confirmSeries}, icon('rep'), 'Tutta la serie'));
+    else ask('Eliminare «' + e.title + '» da Google Calendar?' + warn,
+      h('button', {cls: 'btn dan', onclick: () => delNow(false)}, icon('trash'), 'Sì, elimina'));
   }
-  async function doDelete(id, label) {
-    acts.replaceChildren(h('div', {style: 'text-align:center;padding:12px'}, h('span', {cls: 'spin'})));
-    try {
-      await gapi('/' + encodeURIComponent(id) + '?sendUpdates=all', {method: 'DELETE'});
-      events = events.filter(x => id === e.seriesId ? x.seriesId !== id : x !== e);
-      show(false); toast(label); render();
-    } catch (err) {
-      if (err.status === 410) { events = events.filter(x => x !== e); show(false); render(); return; }
-      base();
-      if (err.auth) authToast(() => doDelete(id, label)); else toast('Eliminazione non riuscita' + (navigator.onLine ? '' : ': sei offline'));
-    }
+  function confirmSeries() {
+    ask('Sicuro? Spariscono tutte le volte di «' + e.title + '», passate e future.' + warn,
+      h('button', {cls: 'btn dan', onclick: () => delNow(true)}, icon('trash'), 'Sì, elimina tutta la serie'));
+  }
+  function delNow(series) {
+    show(false);
+    if (series) delLater({id: e.seriesId, su: 'all', ser: 1}, x => x.seriesId === e.seriesId, 'Serie eliminata · ' + e.title);
+    else delLater({id: e.id, su: 'all'}, x => x.id === e.id, 'Eliminato · ' + e.title);
   }
   base();
   shell('Dettagli', [
@@ -1168,7 +1219,7 @@ async function gmail(path) {
 // basta l'inizio della parola: Google con q cerca solo parole intere, verificato il 10/12); 3) Google con q
 // (parole intere anche in note e invitati). Per le serie trovate si chiede a Google la prossima volta.
 let findQ = '', findSeq = 0, findT;
-const IDX_TTL = 600000, IDX_FIELDS = 'items(id,status,summary,start,end,colorId,location,recurrence,recurringEventId,htmlLink,organizer(self),attendees(email,self)),nextPageToken';
+const IDX_TTL = 600000, IDX_FIELDS = 'items(id,status,summary,eventType,start,end,colorId,location,recurrence,recurringEventId,htmlLink,organizer(self),attendees(email,self)),nextPageToken';
 const findRange = () => ({timeMin: addDays(day0(new Date()), -365).toISOString(), timeMax: addDays(day0(new Date()), 366).toISOString()});
 function loadIdx() {
   if (findIdx && Date.now() - findIdx.t < IDX_TTL) return Promise.resolve(findIdx);
@@ -1225,7 +1276,7 @@ function runFind(wait) {
   const my = ++findSeq, qq = findQ, nowMs = Date.now(), gone = new Set(doneQ.map(x => x.id));
   clearTimeout(findT);
   if (qq.length < 2) { findHome(box, hint); return; }
-  const pool = new Map(), add = list => list.forEach(e => { if (e && !gone.has(e.id) && !pool.has(e.id)) pool.set(e.id, e); });
+  const pool = new Map(), add = list => list.forEach(e => { if (e && !isGone(gone, e) && !pool.has(e.id)) pool.set(e.id, e); });
   let pending = 0, failed = false;
   const live = () => my === findSeq && document.contains(box);
   const paint = () => {
@@ -1396,7 +1447,7 @@ function openSettings() {
     h('div', {cls: 'info'}, h('b', {}, 'Priorità: '), 'gli urgenti hanno «[ALTA]» nel titolo e il colore rosso; il recap email delle 7:30 li mette in cima.'),
     h('div', {cls: 'info'}, h('b', {}, 'Voce: '), 'tocca il microfono e parla; alla fine si apre la scheda da confermare.'),
     h('div', {cls: 'info'}, h('b', {}, 'Da email: '), 'tocca la busta in alto e scegli un\'email di conferma. Le email si leggono solo qui sul telefono e non vengono salvate.'),
-    h('div', {cls: 'info'}, h('b', {}, 'Fatto: '), 'tocca il cerchio a sinistra di un\'attività e viene tolta dal calendario (se si ripete, solo quella volta). Hai qualche secondo per «Annulla».'),
+    h('div', {cls: 'info'}, h('b', {}, 'Fatto: '), 'tocca il cerchio a sinistra di un\'attività, poi «Sì, elimina»: viene tolta dal calendario (se si ripete, solo quella volta). Hai qualche secondo per «Annulla». Lo stesso vale per «Elimina» nei Dettagli.'),
     h('div', {cls: 'small', style: 'text-align:center;margin-top:14px'}, 'Agenda · versione ' + VER)
   ], [h('button', {cls: 'btn sec', onclick: () => show(false)}, 'Chiudi'), saveBtn]);
 }
@@ -1482,7 +1533,7 @@ window.addEventListener('online', () => { banner(''); if (hasToken()) { retryQue
 document.addEventListener('visibilitychange', () => { if (document.hidden) { flushDone(); return; } if (hasToken() && (!lastSync || Date.now() - lastSync > 60000)) load(); });
 
 const cache = LS.get('ag.cache', null);
-if (cache && Array.isArray(cache.events)) { const gone = new Set(doneQ.map(x => x.id)); events = cache.events.filter(e => !gone.has(e.id)).map(e => Object.assign({}, e, {start: new Date(e.start)})); lastSync = new Date(cache.t); }
+if (cache && Array.isArray(cache.events)) { const gone = new Set(doneQ.map(x => x.id)); events = cache.events.filter(e => !isGone(gone, e)).map(e => Object.assign({}, e, {start: new Date(e.start)})); lastSync = new Date(cache.t); }
 render();
 if (hasToken()) {
   load(); if (queue.length && navigator.onLine) retryQueue(true); flushDone();

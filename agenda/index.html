@@ -89,6 +89,17 @@ header{display:flex;align-items:center;gap:8px;padding:6px 0 12px}
 .ev .ck:active .ring,.ev.done .ring{background:var(--green);border-color:var(--green);color:var(--card)}
 .ev.done{opacity:.45;transform:translateX(24px)}
 .ev.done .ti{text-decoration:line-through}
+/* Doppia conferma del cerchio Fatto: la riga chiede "Fatto?" con Sì, elimina / No */
+.ev.arm{outline:2px solid var(--red);outline-offset:-2px}
+.ev.arm .evb{display:none}
+.ev.arm .ring{border-color:var(--red);color:var(--red)}
+.arm-bar{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:8px 8px 8px 0}
+.arm-bar span{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}
+.arm-bar b{font-size:16px}
+.arm-bar small{font-size:13.5px;color:var(--muted)}
+.arm-bar button{min-height:44px;border-radius:12px;padding:0 14px;font-weight:700;font-size:15px;white-space:nowrap}
+.arm-bar .yes{background:var(--red);color:var(--dan-ink)}
+.arm-bar .no{border:1.5px solid var(--line)}
 .ev .evb{flex:1;min-width:0;display:flex;gap:12px;align-items:stretch;text-align:left;padding:12px 10px 12px 0;border-radius:0}
 .ev.find .evb{padding-left:12px}
 .ev.find .t{flex:0 0 84px}
@@ -189,6 +200,7 @@ details.more>div{padding-bottom:14px}
 .btn:disabled{opacity:.6}
 .acts{display:flex;flex-direction:column;gap:8px;margin-top:16px}
 .acts .btn{flex:0 0 auto;width:100%}
+.acts .ask{margin:0;font-weight:600}
 .dl{margin:12px 0 0;display:grid;gap:10px}
 .dl div{display:flex;gap:10px;align-items:flex-start;font-size:15px}
 .dl .ic{color:var(--muted);margin-top:1px}
